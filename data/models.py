@@ -258,6 +258,12 @@ class PlayerGameweekStats(Base):
     opponent_team_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     was_home: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
+    # FPL's own per-fixture Opta xG/xA (element-summary history). NULL when FPL
+    # did not supply it (backfilled seasons). Read by
+    # data/ingestors/xg_fallback.py for gameweeks Understat never delivered.
+    expected_goals: Mapped[float | None] = mapped_column(Float, nullable=True)
+    expected_assists: Mapped[float | None] = mapped_column(Float, nullable=True)
+
     player: Mapped["Player"] = relationship("Player", back_populates="gw_stats")
 
 
@@ -339,6 +345,10 @@ class PlayerXGStats(Base):
     npxg: Mapped[float] = mapped_column(Float, default=0.0)
     shots: Mapped[int] = mapped_column(Integer, default=0)
     key_passes: Mapped[int] = mapped_column(Integer, default=0)
+    # Who supplied xg/xa/npxg: 'understat', 'fbref', or 'fpl_fallback' (rescaled
+    # FPL xG for a gameweek Understat never delivered). NULL = written before
+    # the column existed (2026-11-20), i.e. Understat or FBref.
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     player: Mapped["Player"] = relationship("Player", back_populates="xg_stats")
 

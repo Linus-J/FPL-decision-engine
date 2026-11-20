@@ -25,8 +25,13 @@ defers precise per-team DGW handling elsewhere in this codebase).
 
 from __future__ import annotations
 
+import json
 import logging
+import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
 from sqlalchemy import text
@@ -250,6 +255,62 @@ def _write_defensive_counts(season: str, totals: dict[tuple[int, int], dict[str,
     return written
 
 
+# Transient upstream failures (2026-11-20: Cloudflare "502: Bad gateway" on one
+# month of the schedule) get past soccerdata's page validator -- it only checks
+# for a non-empty body -- so the error page is cached as <...>.json and
+# json.load raises. Retrying a little later is enough; the page was fine
+# minutes afterwards.
+SCHEDULE_ATTEMPTS = 3
+SCHEDULE_RETRY_WAIT_S = 60.0
+
+
+def _purge_non_json_schedule_cache(data_dir: Path) -> list[Path]:
+    """Delete cached WhoScored schedule files that are not valid JSON.
+
+    Without this a poisoned file for a PAST season would be served from cache
+    forever (soccerdata only bypasses the cache for the current season).
+    """
+    removed: list[Path] = []
+    for path in sorted((Path(data_dir) / "matches").glob(f"{WHOSCORED_LEAGUE}_*.json")):
+        try:
+            json.loads(path.read_bytes())
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            path.unlink()
+            removed.append(path)
+    return removed
+
+
+def read_schedule_with_retry(
+    ws: Any,
+    attempts: int = SCHEDULE_ATTEMPTS,
+    wait_s: float = SCHEDULE_RETRY_WAIT_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> pd.DataFrame:
+    """``ws.read_schedule()``, retried when a month comes back as non-JSON.
+
+    Each failed attempt clears the bad cache file(s) first, including the last
+    one, so the next weekly run does not trip over the same file.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return ws.read_schedule()
+        except json.JSONDecodeError:
+            removed = _purge_non_json_schedule_cache(ws.data_dir)
+            names = ", ".join(p.name for p in removed) or "none found"
+            if attempt == attempts:
+                logger.error(
+                    "WhoScored schedule still not JSON after %d attempts "
+                    "(cleared: %s); giving up", attempts, names,
+                )
+                raise
+            logger.warning(
+                "WhoScored schedule returned a non-JSON page (attempt %d of %d; "
+                "cleared: %s). Retrying in %.0fs.", attempt, attempts, names, wait_s,
+            )
+            sleep(wait_s)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def _existing_event_rows(season: str) -> int:
     """How many player_match_events rows this season already has to patch."""
     db = get_session()
@@ -313,7 +374,7 @@ def ingest_whoscored_season(  # pragma: no cover - live network + browser only
         ws_kwargs["path_to_browser"] = path_to_browser
     ws = sd.WhoScored(**ws_kwargs)
 
-    schedule = ws.read_schedule().reset_index()
+    schedule = read_schedule_with_retry(ws).reset_index()
     kickoff_of = {
         gid: _to_naive(dt)
         for gid, dt in zip(schedule["game_id"], schedule["date"], strict=False)

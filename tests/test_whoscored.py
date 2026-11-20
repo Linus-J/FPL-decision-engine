@@ -8,14 +8,19 @@ path (ingest_whoscored_season, marked no-cover like the FBref equivalent).
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from data.ingestors.whoscored import (
+    _purge_non_json_schedule_cache,
     _to_naive,
     aggregate_match_events,
     played_match_ids,
+    read_schedule_with_retry,
     sum_by_gameweek,
 )
 
@@ -229,3 +234,79 @@ def test_ingest_skips_the_browser_when_there_are_no_rows_to_patch(monkeypatch):
     ))
 
     assert ws_module.ingest_whoscored_season("2026-27") == (0, 0)
+
+
+# -- schedule fetch hardening (2026-11-20) ----------------------------------
+# A Cloudflare "502: Bad gateway" page for one month of the 26/27 schedule got
+# past soccerdata's page validator, was cached as <...>_0.json, and json.load
+# crashed the whole WhoScored step. The page itself was fine minutes later.
+
+_BAD_GATEWAY = "<html><head><title>whoscored.com | 502: Bad gateway</title></head></html>"
+
+
+def _matches_dir(tmp_path: Path) -> Path:
+    d = tmp_path / "matches"
+    d.mkdir()
+    return d
+
+
+def test_purge_removes_only_non_json_schedule_files(tmp_path):
+    d = _matches_dir(tmp_path)
+    good = d / "ENG-Premier League_2627_25544_1.json"
+    good.write_text(json.dumps({"tournaments": []}))
+    bad = d / "ENG-Premier League_2627_25544_0.json"
+    bad.write_text(_BAD_GATEWAY)
+    other = d / "ENG-Premier League_2627.html"  # season page, not a schedule file
+    other.write_text("<html></html>")
+
+    removed = _purge_non_json_schedule_cache(tmp_path)
+
+    assert removed == [bad]
+    assert good.exists() and other.exists() and not bad.exists()
+
+
+class _FlakyReader:
+    """Stand-in for sd.WhoScored: read_schedule fails like the real one did
+    (non-JSON body cached, then json.load raises) for the first `fail` calls."""
+
+    def __init__(self, data_dir: Path, fail: int):
+        self.data_dir = data_dir
+        self.fail = fail
+        self.calls = 0
+
+    def read_schedule(self):
+        self.calls += 1
+        if self.calls <= self.fail:
+            (self.data_dir / "matches" / "ENG-Premier League_2627_25544_0.json").write_text(
+                _BAD_GATEWAY
+            )
+            return json.loads(_BAD_GATEWAY)
+        return pd.DataFrame({"game_id": [1]})
+
+
+def test_read_schedule_retries_after_a_non_json_response(tmp_path):
+    _matches_dir(tmp_path)
+    ws = _FlakyReader(tmp_path, fail=1)
+    waits: list[float] = []
+
+    schedule = read_schedule_with_retry(ws, attempts=3, wait_s=7, sleep=waits.append)
+
+    assert list(schedule["game_id"]) == [1]
+    assert ws.calls == 2
+    assert waits == [7]
+    # the poisoned cache file was cleared before the retry
+    assert not (tmp_path / "matches" / "ENG-Premier League_2627_25544_0.json").exists()
+
+
+def test_read_schedule_gives_up_after_the_last_attempt(tmp_path):
+    _matches_dir(tmp_path)
+    ws = _FlakyReader(tmp_path, fail=5)
+    waits: list[float] = []
+
+    with pytest.raises(json.JSONDecodeError):
+        read_schedule_with_retry(ws, attempts=3, wait_s=7, sleep=waits.append)
+
+    assert ws.calls == 3
+    assert waits == [7, 7]
+    # no poisoned file left behind for the next run to trip on
+    assert not (tmp_path / "matches" / "ENG-Premier League_2627_25544_0.json").exists()

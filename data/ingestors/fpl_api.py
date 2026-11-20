@@ -565,6 +565,8 @@ def _history_rows(history: list[dict]) -> dict[tuple[int, int], dict]:
             acc["opponent_team_id"] = key[1]
             acc["was_home"] = None
             acc["fpl_fixture_id"] = None
+            acc["expected_goals"] = None
+            acc["expected_assists"] = None
             by_key[key] = acc
         for field in _SUM_HISTORY_FIELDS:
             acc[field] += entry.get(field, 0) or 0
@@ -574,6 +576,12 @@ def _history_rows(history: list[dict]) -> dict[tuple[int, int], dict]:
             acc["was_home"] = bool(entry["was_home"])
         if entry.get("fixture") is not None:
             acc["fpl_fixture_id"] = int(entry["fixture"])
+        # FPL sends these as strings ("0.41"). Absent stays NULL, not 0 --
+        # xg_fallback.py must be able to tell "FPL said nothing" from "0 xG".
+        for field in ("expected_goals", "expected_assists"):
+            raw = entry.get(field)
+            if raw is not None:
+                acc[field] = (acc[field] or 0.0) + float(raw)
     return by_key
 
 
@@ -865,6 +873,17 @@ async def run_full_ingest(season: str = "2026-27") -> Path | None:
         for fpl_id, db_id in player_map.items()
     ]
     await asyncio.gather(*tasks)
+
+    # AFTER the histories: the fallback reads the FPL xG they just stored.
+    # Fills only finished gameweeks Understat has no xG for (it was down from
+    # ~2026-10-31); Understat overwrites the rows when it comes back.
+    # Best-effort -- a failure here degrades the attacking signal, it does not
+    # invalidate the ingest.
+    from data.ingestors.xg_fallback import fill_xg_from_fpl
+    try:
+        fill_xg_from_fpl(season)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("xG fallback from FPL failed for %s: %s", season, exc)
 
     logger.info("Full FPL ingest complete — %d players processed", len(tasks))
     return archive_path

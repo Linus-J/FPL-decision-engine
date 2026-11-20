@@ -270,7 +270,7 @@ def ingest_understat_xg_season(  # pragma: no cover - live network (no browser)
             npxg = 0.0   # had shot data, this player took none in this match
         per_match.append((player_id, int(gw), understat_row_to_xg(rec, npxg)))
 
-    written = _write_xg_rows(season, aggregate_xg_rows(per_match))
+    written = _write_xg_rows(season, aggregate_xg_rows(per_match), source="understat")
     logger.info(
         "Understat xg %s: %d player-GW rows written, %d unmatched",
         season, written, unmatched,

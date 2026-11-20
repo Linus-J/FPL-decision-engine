@@ -860,14 +860,17 @@ def ingest_fbref_xg_season(  # pragma: no cover - live network + browser (cache-
             continue
         per_match.append((player_id, int(gw), map_xg_row(rec)))
 
-    written = _write_xg_rows(season, aggregate_xg_rows(per_match))
+    written = _write_xg_rows(season, aggregate_xg_rows(per_match), source="fbref")
     logger.info("FBref xg %s: %d player-GW rows written, %d unmatched", season, written, unmatched)
     return written, unmatched
 
 
 def _write_xg_rows(  # pragma: no cover - live DB write
-    season: str, agg: dict[tuple[int, int], dict]
+    season: str, agg: dict[tuple[int, int], dict], source: str | None = None
 ) -> int:
+    """Upsert exactly the given fields. ``source`` is stamped only on rows
+    that carry ``xg`` -- a shots-only write (FBref 2026-27) must not relabel
+    whichever source supplied the xG already stored there."""
     db = get_session()
     written = 0
     try:
@@ -876,6 +879,8 @@ def _write_xg_rows(  # pragma: no cover - live DB write
                 # Nothing this source actually measured -- writing the row
                 # would only stamp column defaults over another source's data.
                 continue
+            if source is not None and "xg" in fields:
+                fields = {**fields, "source": source}
             stmt = (
                 insert(PlayerXGStats)
                 .values(player_id=player_id, gameweek=gw, season=season, **fields)

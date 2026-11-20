@@ -341,8 +341,12 @@ def main() -> None:
             # wrote 309 rows carrying shots and no xG at all.
             postcondition=(
                 f"{args.season} GW{target_gw} xG rows carrying real xg",
+                # Fallback rows from FPL (xg_fallback.py) do not count: this
+                # asks whether UNDERSTAT delivered, and a re-run after the
+                # fallback filled the gameweek must still say it did not.
                 "SELECT COUNT(*) FROM player_xg_stats "
-                "WHERE season = :s AND gameweek = :gw AND xg > 0",
+                "WHERE season = :s AND gameweek = :gw AND xg > 0 "
+                "AND (source IS NULL OR source != 'fpl_fallback')",
                 {"s": args.season, "gw": target_gw},
             ),
         )
