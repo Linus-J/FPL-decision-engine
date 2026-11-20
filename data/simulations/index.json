@@ -2,6 +2,12 @@
   "schema_version": 1,
   "runs": [
     {
+      "id": "gw11",
+      "gameweek": 11,
+      "label": "GW11 \u2014 21 Nov 2026",
+      "generated_at": "2026-11-20T10:32:28.181539+00:00"
+    },
+    {
       "id": "gw10",
       "gameweek": 10,
       "label": "GW10 \u2014 6 Nov 2026",
