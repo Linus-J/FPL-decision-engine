@@ -8,6 +8,12 @@
       "generated_at": "2026-12-01T01:06:09.022698+00:00"
     },
     {
+      "id": "gw12",
+      "gameweek": 12,
+      "label": "GW12 \u2014 27 Nov 2026 (not run, team carried over)",
+      "generated_at": "2026-12-01T01:18:44.059124+00:00"
+    },
+    {
       "id": "gw11",
       "gameweek": 11,
       "label": "GW11 \u2014 21 Nov 2026",
