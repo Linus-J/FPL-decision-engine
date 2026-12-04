@@ -431,6 +431,27 @@ def _settle_transfers(
     return round(bank, 1), prices
 
 
+def _squad_selling_value(state: SquadState, players: pd.DataFrame) -> float | None:
+    """The bank plus what the squad would sell for: the money a Free Hit or
+    any whole-squad rebuild actually has (audit 2026-12-04 item 7).
+
+    ``state.budget`` is the 100.0 the cold start wrote and every week copied
+    forward, so a Free Hit was solved against 100.0 when the real figure was
+    about 98.9 -- a squad the entry could not buy, and a Free Hit and Bench
+    Boost gain overstated by what that extra 1.1 bought. None when a squad
+    player cannot be priced, and the caller keeps the old figure."""
+    if not state.squad_ids:
+        return None
+    now_cost = dict(zip(players["id"], players["now_cost"], strict=True))
+    total = state.bank
+    for pid in state.squad_ids:
+        if pid not in now_cost:
+            return None
+        current = float(now_cost[pid])
+        total += selling_price(state.purchase_prices.get(pid, current), current)
+    return round(total, 1)
+
+
 def _bench_xpts(squad_ids: list[int], projections: pd.DataFrame, gw: int) -> float:
     gw_proj = projections[
         (projections["gameweek"] == gw) & projections["player_id"].isin(squad_ids)
@@ -795,6 +816,15 @@ def _run_decision_cycle(
     # `squad_ids` (the mid-season no-saved-squad case below, and the cold
     # start) it returns `config` unchanged -- those rebuild instead.
     config = derive_bench_config(config, squad_ids, projections, players, next_gw)
+
+    squad_value = _squad_selling_value(state, players)
+    if squad_value is not None:
+        available_budget = squad_value
+    elif squad_ids:
+        logger.warning(
+            "Could not price every squad player; Free Hit and rebuilds use the "
+            "logged budget %.1f, not the squad's selling value", available_budget,
+        )
 
     if not squad_ids:
         logger.warning(
