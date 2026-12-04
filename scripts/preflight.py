@@ -24,6 +24,7 @@ is then loud and deliberate rather than silent.
 
     python scripts/preflight.py                 # verify
     python scripts/preflight.py --update-baseline   # accept a new answer
+    python scripts/preflight.py --weekly        # run_weekly: skip this week's decision fields
 
 Exit code is 0 only when every check passes and nothing drifted unexpectedly.
 """
@@ -446,13 +447,33 @@ def check_site_export_matches(db, result: Result) -> None:
     result.check(site_xi == set(d.get("starting_ids", [])), f"GW{gw} site XI matches decision_log")
 
 
-def compare_to_baseline(snapshot: dict, result: Result, update: bool) -> None:
+# The fields that are THIS WEEK'S ANSWER rather than the engine's shape. They
+# change every gameweek by design, so in the weekly pipeline a diff on them is
+# not drift, it is the decision. Audit 2026-12-04: the weekly run compared
+# GW14's squad against a GW1 baseline and failed preflight on every run since,
+# which hid any real failure behind a permanent one.
+WEEKLY_FIELDS = frozenset({
+    "squad", "starting_xi", "captain", "vice_captain", "bench_order", "cost",
+    "chips_left_this_half", "gws_left_this_half",
+})
+
+
+def compare_to_baseline(
+    snapshot: dict, result: Result, update: bool, *, weekly: bool = False,
+) -> None:
     """The check that would have caught every self-inflicted defect today.
 
     A fix is allowed to change the answer -- but only on purpose. Drift is
     reported field by field so it can be read and accepted, not glossed over.
+
+    ``weekly`` compares only the fields that should hold from one gameweek to
+    the next (feature set, strength fallbacks). The decision fields are what
+    a code change on a FIXED gameweek should not move; across gameweeks they
+    always move.
     """
     print("\n[baseline]")
+    if update and weekly:
+        raise ValueError("--update-baseline and --weekly together would record a partial baseline")
     if update:
         BASELINE_PATH.parent.mkdir(exist_ok=True)
         BASELINE_PATH.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
@@ -464,8 +485,11 @@ def compare_to_baseline(snapshot: dict, result: Result, update: bool) -> None:
         return
 
     baseline = json.loads(BASELINE_PATH.read_text())
-    drifted = [k for k in sorted(set(baseline) | set(snapshot))
-               if baseline.get(k) != snapshot.get(k)]
+    keys = set(baseline) | set(snapshot)
+    if weekly:
+        keys -= WEEKLY_FIELDS
+        print(f"  ....  weekly mode: decision fields not compared ({len(WEEKLY_FIELDS)})")
+    drifted = [k for k in sorted(keys) if baseline.get(k) != snapshot.get(k)]
     if not drifted:
         result.check(True, "decision surface unchanged since the baseline")
         return
@@ -476,6 +500,7 @@ def compare_to_baseline(snapshot: dict, result: Result, update: bool) -> None:
 
 def main() -> int:
     update = "--update-baseline" in sys.argv
+    weekly = "--weekly" in sys.argv
     from data.db import get_session
 
     result = Result()
@@ -493,7 +518,7 @@ def main() -> int:
     features = check_model_features_are_usable(result)
 
     snapshot = {**squad, **chips, **fallbacks, **features}
-    compare_to_baseline(snapshot, result, update)
+    compare_to_baseline(snapshot, result, update, weekly=weekly)
 
     print()
     if result.failures:

@@ -104,3 +104,34 @@ def test_squad_rules_match_fpl(quota):
     assert sum(quota.values()) == preflight.SQUAD_SIZE == 15
     assert preflight.MAX_PER_CLUB == 3
     assert preflight.BUDGET == 100.0
+
+
+def test_weekly_mode_ignores_this_weeks_decision(tmp_path, monkeypatch):
+    """Audit 2026-12-04: run_weekly compared GW14's squad against a GW1
+    baseline and failed preflight every week. The decision fields change
+    every gameweek; in weekly mode only the engine-shape fields count."""
+    baseline = tmp_path / "b.json"
+    baseline.write_text(json.dumps({"captain": "Gomez", "squad": ["a"], "n_features": 42}))
+    monkeypatch.setattr(preflight, "BASELINE_PATH", baseline)
+
+    r = preflight.Result()
+    preflight.compare_to_baseline(
+        {"captain": "Gibbs-White", "squad": ["b"], "n_features": 42}, r, update=False, weekly=True,
+    )
+    assert r.failures == []
+
+
+def test_weekly_mode_still_catches_engine_drift(tmp_path, monkeypatch):
+    baseline = tmp_path / "b.json"
+    baseline.write_text(json.dumps({"captain": "Gomez", "n_features": 42}))
+    monkeypatch.setattr(preflight, "BASELINE_PATH", baseline)
+
+    r = preflight.Result()
+    preflight.compare_to_baseline({"captain": "x", "n_features": 41}, r, update=False, weekly=True)
+    assert r.failures == ["decision surface drifted: n_features"]
+
+
+def test_weekly_mode_cannot_write_a_partial_baseline(tmp_path, monkeypatch):
+    monkeypatch.setattr(preflight, "BASELINE_PATH", tmp_path / "b.json")
+    with pytest.raises(ValueError):
+        preflight.compare_to_baseline({}, preflight.Result(), update=True, weekly=True)

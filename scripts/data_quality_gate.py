@@ -485,6 +485,30 @@ def run_team_strength_scale_check(season: str = _LIVE_SEASON) -> list:
     if lo >= ref_lo * 0.5 and hi <= ref_hi * 2 and attack_nonzero:
         return []
 
+    # Every row still FPL's placeholder (2026-12-04). That is a state the
+    # engine handles: features._usable reads anything under the floor as NULL
+    # and the FDR features fall back, and cold_start falls back to prior-season
+    # strengths. FPL has served placeholders all of 2026-27, so as an error this
+    # failed the gate on every weekly run and hid any new error behind it. It
+    # stays visible as a warning; a half-published or off-scale table, which
+    # nothing downstream handles, is still an error.
+    from projection.features import _PLAUSIBLE_STRENGTH_FLOOR
+
+    if attack_nonzero == 0 and hi < _PLAUSIBLE_STRENGTH_FLOOR:
+        return [
+            QualityIssue(
+                check="team_strength_scale",
+                severity="warning",
+                message=(
+                    f"{season} team strengths are still FPL's placeholders "
+                    f"(overall=[{lo},{hi}], no attack ratings). Handled: FDR "
+                    f"features read them as missing and fall back, so the live "
+                    f"season carries no team-strength signal. Clears by itself "
+                    f"once FPL publishes and the bootstrap ingest re-runs."
+                ),
+            )
+        ]
+
     return [
         QualityIssue(
             check="team_strength_scale",
