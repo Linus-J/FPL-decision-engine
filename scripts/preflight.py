@@ -495,6 +495,10 @@ def compare_to_baseline(
         return
     for k in drifted:
         print(f"  DRIFT {k}:\n          was: {baseline.get(k)}\n          now: {snapshot.get(k)}")
+    if {"teams_with_live_strength", "teams_on_prior_strength"} & set(drifted):
+        # Expected once, the week FPL publishes real team strengths.
+        print("  ....  strength fallback moved: if FPL has published real team "
+              "strengths, accept it with --update-baseline (on a full, non-weekly run)")
     result.failures.append(f"decision surface drifted: {', '.join(drifted)}")
 
 

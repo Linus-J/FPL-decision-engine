@@ -464,8 +464,8 @@ def test_retirement_actually_clears_the_row(session):
 
 
 def _el(code, pen=None, fk=None, corner=None):
-    return {"code": code, "penalties_order": pen, "direct_freekicks_order": fk,
-            "corners_and_indirect_freekicks_order": corner}
+    return {"code": code, "team": code % 20 + 1, "penalties_order": pen,
+            "direct_freekicks_order": fk, "corners_and_indirect_freekicks_order": corner}
 
 
 def _complete_feed():
@@ -492,4 +492,13 @@ def test_an_emptied_field_is_a_problem():
 
     elements = [_el(i) for i in range(20)]
     roles = roles_from_fpl_elements(elements, {i: i for i in range(20)})
-    assert "only 0 first-choice" in feed_problem(elements, roles)
+    assert "only 0 clubs" in feed_problem(elements, roles)
+
+
+def test_takers_we_cannot_resolve_still_count_as_listed():
+    """A first-choice taker whose code is not in ``players`` yet is a gap in
+    our table, not in FPL's feed."""
+    from data.ingestors.setpiece import feed_problem
+
+    elements = _complete_feed()
+    assert feed_problem(elements, roles=[]) is None

@@ -478,3 +478,18 @@ def test_a_departed_player_is_never_owed_a_row(session):
     _lineup(session, 11, squad_ids=[1, 2], starting_ids=[1, 2], captain_id=1)
 
     assert backfill_module.backfill("2026-27") == 1
+
+
+def test_a_deferral_that_outlives_two_gameweeks_is_an_error(session, caplog):
+    import logging
+
+    _gw(session, 11, finished=True)
+    _gw(session, 14, finished=True)
+    _club_and_fixture(session, 11, [1, 2])
+    _stats(session, 1, 11, points=10)
+    _lineup(session, 11, squad_ids=[1, 2], starting_ids=[1, 2], captain_id=1)
+
+    with caplog.at_level(logging.WARNING):
+        backfill_module.backfill("2026-27")
+    assert any(r.levelno == logging.ERROR and "Deferring" in r.getMessage()
+               for r in caplog.records)

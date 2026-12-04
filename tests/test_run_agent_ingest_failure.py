@@ -91,6 +91,29 @@ def test_run_weekly_knows_the_stale_inputs_exit_code():
     assert run_weekly.AGENT_EXIT_STALE_INPUTS == run_agent.EXIT_STALE_INPUTS
 
 
+@pytest.mark.parametrize("agent_code,exported", [(0, True), (1, False), (2, False), (3, True)])
+def test_the_site_is_exported_only_after_a_real_decision(
+    monkeypatch, tmp_path, agent_code, exported,
+):
+    from scripts.weekly_run_log import StepOutput
+
+    monkeypatch.setattr(run_weekly, "_live_gameweeks", lambda: (13, 10, 14))
+    monkeypatch.setattr(run_weekly, "_season_has_started", lambda season: True)
+    monkeypatch.setattr(run_weekly, "_git_state", lambda: ("abc", False))
+    monkeypatch.setattr(run_weekly, "_count_rows", lambda sql, params: 100)
+    ran: list[str] = []
+
+    def fake(args, cwd=None, env=None, out=None):
+        ran.append(args[1])
+        code = agent_code if args[1] == "scripts/run_agent.py" else 0
+        return StepOutput(exit_code=code, duration_s=0.1)
+
+    monkeypatch.setattr(run_weekly, "stream_subprocess", fake)
+    monkeypatch.setattr(sys, "argv", ["run_weekly.py", "--log-dir", str(tmp_path)])
+    run_weekly.main()
+    assert ("scripts/export_site_data.py" in ran) is exported
+
+
 def test_a_refused_decision_is_not_exported(monkeypatch, tmp_path):
     from scripts.weekly_run_log import HISTORY_FILENAME, StepOutput, read_history
 

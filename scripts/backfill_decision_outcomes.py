@@ -103,6 +103,19 @@ def _missing_stats(db, season: str, gameweek: int, squad_ids: list[int],
     return sorted(int(r[0]) for r in rows)
 
 
+# Gameweeks a deferred outcome may trail the latest finished one before the
+# deferral is reported as an ERROR rather than a pending retry.
+STALE_DEFERRAL_GWS = 2
+
+
+def _latest_finished_gw(db, season: str) -> int:
+    row = db.execute(
+        text("SELECT MAX(id) FROM gameweeks WHERE season = :season AND finished = 1"),
+        {"season": season},
+    ).fetchone()
+    return int(row[0]) if row and row[0] is not None else 0
+
+
 def _gw_finished(db, season: str, gameweek: int) -> bool:
     """Is this gameweek's data FINAL — not merely played?
 
@@ -211,7 +224,11 @@ def _backfill_table(
         if missing:
             # Deferred, not scored: a written outcome is never revisited, so
             # scoring now would fix the gap in place as 0 points for good.
-            logger.warning(
+            # A deferral that has outlived a couple of weekly runs is no
+            # longer a retry waiting to happen, so it is raised to ERROR.
+            stale = _latest_finished_gw(db, season) - gameweek > STALE_DEFERRAL_GWS
+            logger.log(
+                logging.ERROR if stale else logging.WARNING,
                 "Deferring %s decision %d (GW%d): no stats row for squad "
                 "player(s) %s whose club played -- re-run the FPL ingest, then "
                 "this scores on the next run",

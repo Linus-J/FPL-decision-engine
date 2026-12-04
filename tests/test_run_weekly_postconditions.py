@@ -83,11 +83,17 @@ def test_unresolved_scope_reports_as_unverified():
 # whether ANY row was there, so a scrape that stopped after 3 of 10 matches
 # would have passed too.
 
+from datetime import UTC, datetime  # noqa: E402
+
 from scripts.run_weekly import _resolve_live_gameweeks  # noqa: E402
 
 
-def _fixture(gw, done):
-    return {"event": gw, "finished_provisional": done, "finished": False}
+def _fixture(gw, done, kickoff="2026-12-03T20:00:00Z"):
+    return {"event": gw, "finished_provisional": done, "finished": False,
+            "kickoff_time": kickoff}
+
+
+_NOW = datetime(2026, 12, 4, 8, 0, tzinfo=UTC)
 
 
 def test_a_gameweek_counts_once_every_match_is_played_not_once_fpl_finishes_it():
@@ -98,19 +104,19 @@ def test_a_gameweek_counts_once_every_match_is_played_not_once_fpl_finishes_it()
     fixtures = (
         [_fixture(12, True)] * 10 + [_fixture(13, True)] * 10 + [_fixture(14, False)] * 10
     )
-    assert _resolve_live_gameweeks(events, fixtures) == (13, 10, 13)
+    assert _resolve_live_gameweeks(events, fixtures, _NOW) == (13, 10, 13)
 
 
 def test_a_gameweek_still_in_progress_is_not_the_target():
     events = [{"id": 12, "finished": True}, {"id": 13, "is_current": True}]
     fixtures = [_fixture(12, True)] * 10 + [_fixture(13, True)] * 6 + [_fixture(13, False)] * 4
-    assert _resolve_live_gameweeks(events, fixtures) == (12, 10, 13)
+    assert _resolve_live_gameweeks(events, fixtures, _NOW) == (12, 10, 13)
 
 
 def test_a_postponed_fixture_leaves_its_gameweek():
     events = [{"id": 13, "is_current": True}]
     fixtures = [_fixture(13, True)] * 9 + [{"event": None, "finished_provisional": False}]
-    assert _resolve_live_gameweeks(events, fixtures) == (13, 9, 13)
+    assert _resolve_live_gameweeks(events, fixtures, _NOW) == (13, 9, 13)
 
 
 def test_a_partial_collection_is_warned():
@@ -127,3 +133,25 @@ def test_the_empty_warning_does_not_claim_a_clean_exit():
     the exit-code line just above it in the log."""
     warning = _postcondition_warning("step", "rows", 0)
     assert "cleanly" not in warning
+
+
+def test_a_fixture_postponed_in_place_does_not_hold_the_scope_back():
+    """FPL can leave a postponed fixture in its gameweek for a while. Still
+    unplayed two days after kickoff, it no longer blocks the gameweek."""
+    events = [{"id": 13, "is_current": True}]
+    fixtures = [_fixture(13, True)] * 9 + [_fixture(13, False, "2026-11-30T15:00:00Z")]
+    assert _resolve_live_gameweeks(events, fixtures, _NOW) == (13, 9, 13)
+
+
+def test_a_fixture_with_no_kickoff_is_ignored():
+    events = [{"id": 13, "is_current": True}]
+    fixtures = [_fixture(13, True)] * 9 + [_fixture(13, False, None)]
+    assert _resolve_live_gameweeks(events, fixtures, _NOW) == (13, 9, 13)
+
+
+def test_a_match_kicked_off_today_and_unfinished_still_holds_the_gameweek():
+    events = [{"id": 12, "finished": True}, {"id": 13, "is_current": True}]
+    fixtures = [_fixture(12, True)] * 10 + [_fixture(13, True)] * 9 + [
+        _fixture(13, False, "2026-12-04T07:30:00Z")
+    ]
+    assert _resolve_live_gameweeks(events, fixtures, _NOW) == (12, 10, 13)

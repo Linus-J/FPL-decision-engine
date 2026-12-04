@@ -603,8 +603,9 @@ def retirement_roles(previously_published: set[int], now_listed: set[int]) -> li
     ]
 
 
-# A complete feed names a first-choice penalty taker at nearly every club. Below
-# this, the feed is treated as broken, not as a league with no penalty takers.
+# A complete feed names a first-choice penalty taker at nearly every club (20 of
+# 20 on 2026-12-04). Below this many clubs, the feed is treated as broken, not
+# as a league with no penalty takers.
 MIN_FIRST_CHOICE_PENALTY_TAKERS = 15
 
 
@@ -620,10 +621,13 @@ def feed_problem(elements: list[Mapping], roles: list[dict]) -> str | None:
     missing = [f for f, _ in _FPL_ORDER_FIELDS if not any(f in el for el in elements)]
     if missing:
         return f"field(s) {missing} are absent from every player (renamed?)"
-    takers = sum(1 for r in roles if r["is_penalty_taker"])
-    if takers < MIN_FIRST_CHOICE_PENALTY_TAKERS:
+    # Clubs, read straight off the feed: counting resolved ``roles`` would
+    # also drop takers whose code is not yet in ``players`` (a new signing),
+    # which is a gap in our table, not in FPL's feed.
+    clubs = {el.get("team") for el in elements if el.get("penalties_order") == 1}
+    if len(clubs) < MIN_FIRST_CHOICE_PENALTY_TAKERS:
         return (
-            f"only {takers} first-choice penalty takers are listed, against "
+            f"only {len(clubs)} clubs have a first-choice penalty taker, against "
             f"{MIN_FIRST_CHOICE_PENALTY_TAKERS}+ in a complete feed"
         )
     return None

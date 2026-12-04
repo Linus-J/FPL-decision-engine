@@ -45,7 +45,7 @@ import os
 import signal
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -64,8 +64,9 @@ from scripts.weekly_run_log import (  # noqa: E402 -- needs the sys.path insert 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# scripts/run_agent.py's EXIT_STALE_INPUTS. Copied, not imported: importing
+# scripts/run_agent.py's EXIT_REFUSED / EXIT_STALE_INPUTS. Copied, not imported: importing
 # run_agent pulls in the whole engine before the first step runs.
+AGENT_EXIT_REFUSED = 2
 AGENT_EXIT_STALE_INPUTS = 3
 
 logging.basicConfig(
@@ -290,16 +291,30 @@ def _live_gameweeks() -> tuple[int | None, int | None, int | None]:
     return _resolve_live_gameweeks(bootstrap.get("events", []), fixtures)
 
 
+# A fixture still unplayed this long after its kickoff was postponed in place.
+POSTPONED_AFTER = timedelta(days=2)
+
+
 def _resolve_live_gameweeks(
-    events: list[dict], fixtures: list[dict],
+    events: list[dict], fixtures: list[dict], now: datetime | None = None,
 ) -> tuple[int | None, int | None, int | None]:
-    """The pure half of ``_live_gameweeks``. A postponed fixture leaves its
-    gameweek (FPL sets ``event`` to null) and is ignored."""
+    """The pure half of ``_live_gameweeks``.
+
+    A postponed fixture normally leaves its gameweek (FPL sets ``event`` to
+    null) and is ignored. FPL does not always do that at once, so a fixture
+    with no kickoff, or one still unplayed two days after its kickoff, is
+    ignored too: otherwise one postponement held the scope a gameweek back,
+    and every check passed on the previous week's rows (review 2026-12-04)."""
+    now = now or datetime.now(UTC)
     done_by_gw: dict[int, list[bool]] = {}
     for f in fixtures:
         if f.get("event") is None:
             continue
         done = bool(f.get("finished_provisional") or f.get("finished"))
+        if not done:
+            kickoff = _parse_kickoff(f.get("kickoff_time"))
+            if kickoff is None or now - kickoff > POSTPONED_AFTER:
+                continue
         done_by_gw.setdefault(int(f["event"]), []).append(done)
     played = [gw for gw, done in done_by_gw.items() if all(done)]
     if played:
@@ -310,6 +325,17 @@ def _resolve_live_gameweeks(
     games = len(done_by_gw[last_played]) if last_played in done_by_gw else None
     current = next((int(e["id"]) for e in events if e.get("is_current")), None)
     return last_played, games, current
+
+
+def _parse_kickoff(value: object) -> datetime | None:
+    """FPL's ISO kickoff ("2026-12-03T20:00:00Z") as an aware datetime."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _current_gameweek() -> int | None:
@@ -582,7 +608,17 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
         "scripts/backfill_decision_outcomes.py",
         [sys.executable, "scripts/backfill_decision_outcomes.py", "--season", args.season],
     )
-    if agent_code != 0:
+    if agent_code == AGENT_EXIT_STALE_INPUTS:
+        logger.warning(
+            "run_agent.py decided WITHOUT a fresh FPL ingest (exit 3) -- the "
+            "decision exists but was made on the last sync's prices and news"
+        )
+    elif agent_code == AGENT_EXIT_REFUSED:
+        logger.warning(
+            "run_agent.py REFUSED to decide (exit 2): the FPL ingest failed and "
+            "the database is a gameweek behind. No decision was made this run"
+        )
+    elif agent_code != 0:
         logger.warning(
             "Real agent run reported an error (exit %d) -- check the log above "
             "before assuming your GW decision went through", agent_code,
