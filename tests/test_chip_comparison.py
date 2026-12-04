@@ -200,3 +200,24 @@ def test_the_better_of_two_qualifying_chips_wins():
     best = pick_best(options, free_hit_margin=12.0, wildcard_margin=25.0,
                      free_hit_chip="FH", wildcard_chip="WC")
     assert best is not None and best.chip == "WC"
+
+
+def test_the_wildcard_option_is_priced_with_the_real_allowance(monkeypatch):
+    """Review of eaba933 (M1): the comparison hardcoded free_transfers=1, so
+    with transfers banked it priced a different wildcard plan than the
+    engine executes, which passes the real allowance."""
+    import optimiser.chip_comparison as cc
+    from optimiser.transfers import TransferPlan
+
+    seen = {}
+
+    def fake(**kwargs):
+        seen["ft"] = kwargs["free_transfers"]
+        return TransferPlan([], [], 0, 0.0, 0.0)
+
+    monkeypatch.setattr(cc, "evaluate_transfers", fake)
+    squad = list(range(1, 16))
+    cc.build_wildcard_option(squad, _projections(squad, [3, 4, 5], xpts=2.0),
+                             pd.DataFrame({"id": squad}), horizon=3, chip="wildcard",
+                             free_transfers=4)
+    assert seen["ft"] == 4

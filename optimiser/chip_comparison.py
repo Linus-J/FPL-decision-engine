@@ -142,6 +142,7 @@ def build_wildcard_option(
     *,
     horizon: int,
     chip,
+    free_transfers: int = 1,
     available_budget: float | None = None,
     bank: float | None = None,
     purchase_prices: dict[int, float] | None = None,
@@ -149,7 +150,11 @@ def build_wildcard_option(
     config=None,
     transfer_rules=None,
 ) -> ChipOption | None:
-    """A wildcard is a transfer plan with the allowance lifted, so it is
+    """``free_transfers`` is the pre-chip allowance: a wildcard leaves it
+    unchanged, so it is next week's allowance too (eaba933), and the plan
+    priced here has to assume the same one the executed plan will.
+
+    A wildcard is a transfer plan with the allowance lifted, so it is
     evaluated by the SAME function that will execute it (chips.py §12, 2026-08-18
     -- evaluating it with a different optimiser meant the chip fired on one
     number and delivered another)."""
@@ -158,7 +163,7 @@ def build_wildcard_option(
             current_squad_ids=current_squad_ids,
             projections=projections,
             players=players,
-            free_transfers=1,
+            free_transfers=free_transfers,
             available_budget=available_budget,
             wildcard_active=True,
             bank=bank,
@@ -414,7 +419,7 @@ def compare_chip_options(
     if wildcard_chip in allowed:
         wc = build_wildcard_option(
             current_squad_ids, projections, players,
-            horizon=horizon, chip=wildcard_chip, **shared,
+            horizon=horizon, chip=wildcard_chip, free_transfers=free_transfers, **shared,
         )
         if wc is not None:
             options.append(wc)
