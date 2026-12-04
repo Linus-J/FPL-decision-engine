@@ -294,7 +294,7 @@ def test_cold_start_branches_on_the_season_not_on_persisted_projections(monkeypa
 
 def test_only_the_real_bot_persists_cold_start_projections(monkeypatch):
     """player_projections is a SHARED table with no persona scoping, and
-    get_latest_projections takes MAX(created_at) per (player, gameweek) — so a
+    get_latest_projections reads each gameweek's newest batch (48edca4) — so a
     persona persisting its own cold-start frame decides what the real bot, the
     site export and the dashboard all read. Measured before the guard: 90
     personas had written 235,720 rows across 83 batches."""

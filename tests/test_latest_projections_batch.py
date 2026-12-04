@@ -55,7 +55,10 @@ def test_a_player_dropped_from_the_newest_batch_is_not_projected(db):
 
 
 def test_each_gameweek_uses_its_own_newest_batch(db):
-    """A later single-gameweek batch must not hide the rest of the horizon."""
+    """A later single-gameweek batch must not hide the rest of the horizon.
+
+    This passes on the pre-48edca4 per-player read too: it guards against a
+    naive "newest batch overall" rewrite, not the bug that commit fixed."""
     from projection.pipeline import get_latest_projections
 
     db.add_all([_row(1, 20, 5.0, datetime(2026, 12, 1)), _row(1, 21, 4.0, datetime(2026, 12, 1))])
@@ -64,3 +67,13 @@ def test_each_gameweek_uses_its_own_newest_batch(db):
 
     out = get_latest_projections(gw=20, horizon=2)
     assert out.sort_values("gameweek")["xpts"].tolist() == [5.5, 4.0]
+
+
+def test_a_shrunken_batch_is_warned(db, caplog):
+    from projection.pipeline import get_latest_projections
+
+    db.add_all([_row(1, 20, 5.0, datetime(2026, 12, 1)), _row(2, 20, 6.0, datetime(2026, 12, 1))])
+    db.add_all([_row(1, 20, 5.5, datetime(2026, 12, 4))])
+    db.commit()
+    get_latest_projections(gw=20)
+    assert "newest projection batch has 1 players against 2" in caplog.text

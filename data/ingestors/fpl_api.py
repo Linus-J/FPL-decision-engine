@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -241,12 +242,13 @@ def upsert_gameweeks(bootstrap: dict, season: str = "2026-27") -> None:
         db.close()
 
 
-# Above this share of the listed pool newly missing in one sync, the bootstrap
-# is treated as truncated rather than as a mass departure. Half, because real
-# mass departures are large: the 2026-07-30 sync legitimately marked 193
-# players departed at once (~27% of the pool), and a season rollover drops
-# the relegated clubs' squads plus the summer's releases.
-MAX_DEPARTED_FRACTION = 0.5
+# Above this share of the pool (as it stood before the sync) newly missing in
+# one sync, the bootstrap is treated as truncated rather than as a mass
+# departure. A third, because real mass departures are large: the 2026-07-30
+# sync legitimately marked 193 players at once (~25% of the pool before it),
+# and a season rollover drops the relegated squads and the summer's releases.
+# FPL_MAX_DEPARTED_FRACTION overrides it for one run.
+MAX_DEPARTED_FRACTION = 1 / 3
 
 
 def upsert_players(bootstrap: dict) -> None:
@@ -371,13 +373,17 @@ def upsert_players(bootstrap: dict) -> None:
             # everyone it left out as departed, and the departure gate would
             # then force the bot to sell them. Real mass departures happen
             # too (see MAX_DEPARTED_FRACTION), so the bar is set high.
-            if newly_departed > MAX_DEPARTED_FRACTION * len(seen_codes):
+            # Share of the pool BEFORE this sync (review L2): against the
+            # listed pool, a feed cut to two thirds still passed.
+            active_before = newly_departed + len(seen_codes)
+            limit = float(os.environ.get("FPL_MAX_DEPARTED_FRACTION", MAX_DEPARTED_FRACTION))
+            if newly_departed > limit * active_before:
                 logger.error(
-                    "The bootstrap would mark %d players departed against %d "
-                    "listed -- more than %.0f%%, so it is treated as truncated "
-                    "and nobody is marked. Re-run the ingest; if FPL really has "
-                    "dropped that many, raise MAX_DEPARTED_FRACTION for one run.",
-                    newly_departed, len(seen_codes), MAX_DEPARTED_FRACTION * 100,
+                    "The bootstrap would mark %d of %d players departed -- more "
+                    "than %.0f%%, so it is treated as truncated and nobody is "
+                    "marked. Re-run the ingest; if FPL really has dropped that "
+                    "many, set FPL_MAX_DEPARTED_FRACTION=1 for one run.",
+                    newly_departed, active_before, limit * 100,
                 )
                 stale_players = []
             for sp in stale_players:

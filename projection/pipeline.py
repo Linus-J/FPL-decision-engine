@@ -492,6 +492,41 @@ def persist_projections(df: pd.DataFrame) -> None:
         db.close()
 
 
+# A batch covering less than this share of the previous batch's players for a
+# gameweek is reported: under the newest-batch read, it hides the rest.
+_SHRUNKEN_BATCH_RATIO = 0.9
+
+
+def _warn_on_a_shrunken_batch(db, df: pd.DataFrame, gw: int, last_gw: int) -> None:
+    """Every projection writer persists the full pool today, so the newest
+    batch per gameweek is complete. A future partial persist (a subset of
+    players, an ad-hoc run) would silently drop everyone it left out, and an
+    owned player with no row is priced at 0 by the transfer ILP. Not blocked,
+    since a real departure wave shrinks the pool too, but said out loud."""
+    if df.empty:
+        return
+    try:
+        prev = pd.read_sql(
+            text("""
+                SELECT gameweek, created_at, COUNT(*) AS n FROM player_projections
+                WHERE gameweek >= :gw AND gameweek <= :last_gw
+                GROUP BY gameweek, created_at
+            """),
+            db.bind, params={"gw": gw, "last_gw": last_gw},
+        )
+    except Exception as exc:  # noqa: BLE001 -- a diagnostic, never a failure
+        logger.debug("batch-size check skipped: %s", exc)
+        return
+    for week, group in prev.groupby("gameweek"):
+        sizes = group.sort_values("created_at")["n"].tolist()
+        if len(sizes) >= 2 and sizes[-1] < _SHRUNKEN_BATCH_RATIO * sizes[-2]:
+            logger.warning(
+                "GW%d: the newest projection batch has %d players against %d in "
+                "the one before -- everyone it left out now has no projection",
+                week, sizes[-1], sizes[-2],
+            )
+
+
 def get_latest_projections(gw: int | None = None, horizon: int = 1) -> pd.DataFrame:
     """Latest persisted projections for ``horizon`` gameweeks starting at
     ``gw`` (default: the next gameweek).
@@ -556,6 +591,7 @@ def get_latest_projections(gw: int | None = None, horizon: int = 1) -> pd.DataFr
             ORDER BY pp.gameweek, pp.xpts DESC
         """)
         df = pd.read_sql(query, db.bind, params={"gw": target_gw, "last_gw": last_gw})
+        _warn_on_a_shrunken_batch(db, df, target_gw, last_gw)
         return df
     finally:
         db.close()

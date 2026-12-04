@@ -826,19 +826,40 @@ def schedule_gameweeks(
     from scripts.backfill_odds import assign_gameweek
 
     out: dict[str, int | None] = {}
+    moved: list[str] = []
+    fell_back = 0
     for row in records:
         game_id = row.get("game_id")
         if game_id is None:
             continue
+        wk = row.get("week", row.get("round", row.get("Wk")))
+        try:
+            fbref_round = int(wk) if wk is not None else None
+        except (TypeError, ValueError):
+            fbref_round = None
         kickoff = _kickoff_utc(row.get("date"), row.get("time")) if deadlines else None
         gw = assign_gameweek(kickoff, dict(deadlines)) if kickoff is not None else None
         if gw is None:
-            wk = row.get("week", row.get("round", row.get("Wk")))
-            try:
-                gw = int(wk) if wk is not None else None
-            except (TypeError, ValueError):
-                gw = None
+            gw = fbref_round
+            # Played matches only (they have a report): a future fixture with
+            # its time still TBC would otherwise warn every week.
+            if row.get("match_report"):
+                fell_back += 1
+        elif fbref_round is not None and gw != fbref_round:
+            moved.append(f"{game_id}: round {fbref_round} -> GW{gw}")
         out[game_id] = gw
+    if moved:
+        # Rows already stored under the old round are not removed here:
+        # player_xg_stats is shared with Understat and the FPL fallback, so a
+        # re-ingest of a past season can leave a moved match counted in both
+        # gameweeks of the xG table. Named so that is checkable.
+        logger.info("FBref: %d rescheduled match(es) placed by kickoff: %s",
+                    len(moved), "; ".join(moved[:10]))
+    if fell_back:
+        logger.warning(
+            "FBref: %d played match(es) had no usable kickoff and kept FBref's "
+            "round as their gameweek", fell_back,
+        )
     return out
 
 

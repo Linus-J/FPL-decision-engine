@@ -52,3 +52,16 @@ def test_bst_kickoffs_are_converted_to_utc():
 def test_unparseable_kickoffs_are_none():
     assert _kickoff_utc(pd.NaT, "19:30") is None
     assert _kickoff_utc(pd.Timestamp("2025-01-16"), "TBC") is None
+
+
+def test_a_played_match_without_a_kickoff_is_warned(caplog):
+    records = [{"game_id": "e", "date": pd.Timestamp("2025-04-16"), "time": None,
+                "week": 29, "match_report": "/en/matches/e"}]
+    schedule_gameweeks(records, DEADLINES)
+    assert "no usable kickoff" in caplog.text
+
+
+def test_an_unplayed_tbc_fixture_is_not_warned(caplog):
+    records = [{"game_id": "f", "date": pd.Timestamp("2025-04-16"), "time": "TBC", "week": 29}]
+    schedule_gameweeks(records, DEADLINES)
+    assert "no usable kickoff" not in caplog.text

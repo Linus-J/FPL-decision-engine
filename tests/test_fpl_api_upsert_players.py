@@ -94,3 +94,20 @@ def test_a_truncated_bootstrap_marks_nobody_departed(session, caplog):
 
     assert session.query(Player).filter_by(status="u").count() == 0
     assert "truncated" in caplog.text
+
+
+def test_a_feed_cut_by_two_fifths_is_caught(session, caplog):
+    """Review L2: measured against the LISTED pool, a feed that lost 40% of
+    players passed (8 > 0.5 x 12 is false)."""
+    pool = [_element(i, f"P{i}") for i in range(1, 21)]
+    fpl_api.upsert_players({"elements": pool})
+    fpl_api.upsert_players({"elements": pool[:12]})
+    assert session.query(Player).filter_by(status="u").count() == 0
+
+
+def test_the_override_lets_a_real_mass_departure_through(session, monkeypatch):
+    pool = [_element(i, f"P{i}") for i in range(1, 21)]
+    fpl_api.upsert_players({"elements": pool})
+    monkeypatch.setenv("FPL_MAX_DEPARTED_FRACTION", "1")
+    fpl_api.upsert_players({"elements": pool[:12]})
+    assert session.query(Player).filter_by(status="u").count() == 8

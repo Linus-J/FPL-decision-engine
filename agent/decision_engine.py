@@ -719,8 +719,8 @@ def _run_decision_cycle(
         # Same shape and same table as the in-season path, so nothing
         # downstream needs to know which built them.
         # Only the REAL bot writes to player_projections. It is a shared
-        # table with no persona scoping, and get_latest_projections takes
-        # MAX(created_at) per (player, gameweek) — so a persona persisting its
+        # table with no persona scoping, and get_latest_projections reads
+        # each gameweek's NEWEST BATCH (48edca4) — so a persona persisting its
         # own cold-start frame decides what the real bot, the site export and
         # the dashboard all read. Measured before this guard: 90 personas had
         # written 235,720 rows across 83 batches, and whichever ran last owned
