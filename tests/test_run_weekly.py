@@ -10,26 +10,34 @@ guaranteed to fail every time.
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import scripts.run_weekly as run_weekly
+from scripts.weekly_run_log import StepOutput
+
+
+@pytest.fixture(autouse=True)
+def _isolated_run(monkeypatch, tmp_path):
+    """Keep every main() call off the network and out of the repo's logs/:
+    the transcript and history go to tmp_path, and the live-feed gameweek
+    lookup is stubbed."""
+    monkeypatch.setenv("FPL_WEEKLY_LOG_DIR", str(tmp_path / "weekly"))
+    monkeypatch.setattr(run_weekly, "_last_finished_gameweek", lambda season: None)
 
 
 def test_fbref_scrape_is_forced_headed_by_default(monkeypatch):
     calls: list[tuple[list[str], dict[str, str] | None]] = []
 
-    class _FakeResult:
-        returncode = 0
-
-    def _fake_run(args, cwd=None, env=None):
+    def _fake_run(args, cwd=None, env=None, out=None):
         calls.append((args, env))
-        return _FakeResult()
+        return StepOutput(exit_code=0, duration_s=0.0)
 
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(run_weekly, "stream_subprocess", _fake_run)
     monkeypatch.delenv("FBREF_HEADED", raising=False)
     monkeypatch.setattr(run_weekly, "_current_gameweek", lambda: None)
     # This test is about the headed-mode env var; pretend the season is under
@@ -47,14 +55,11 @@ def test_fbref_scrape_is_forced_headed_by_default(monkeypatch):
 def test_fbref_scrape_respects_an_explicit_headed_override(monkeypatch):
     calls: list[tuple[list[str], dict[str, str] | None]] = []
 
-    class _FakeResult:
-        returncode = 0
-
-    def _fake_run(args, cwd=None, env=None):
+    def _fake_run(args, cwd=None, env=None, out=None):
         calls.append((args, env))
-        return _FakeResult()
+        return StepOutput(exit_code=0, duration_s=0.0)
 
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(run_weekly, "stream_subprocess", _fake_run)
     monkeypatch.setenv("FBREF_HEADED", "0")  # user explicitly wants headless
     monkeypatch.setattr(run_weekly, "_current_gameweek", lambda: None)
     monkeypatch.setattr(run_weekly, "_season_has_started", lambda season: True)
@@ -68,14 +73,11 @@ def test_fbref_scrape_respects_an_explicit_headed_override(monkeypatch):
 def test_skip_match_events_never_invokes_fbref(monkeypatch):
     calls: list[list[str]] = []
 
-    class _FakeResult:
-        returncode = 0
-
-    def _fake_run(args, cwd=None, env=None):
+    def _fake_run(args, cwd=None, env=None, out=None):
         calls.append(args)
-        return _FakeResult()
+        return StepOutput(exit_code=0, duration_s=0.0)
 
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(run_weekly, "stream_subprocess", _fake_run)
     monkeypatch.setattr(run_weekly, "_current_gameweek", lambda: None)
     monkeypatch.setattr(
         sys, "argv", ["run_weekly.py", "--dry-run", "--skip-match-events"]
@@ -101,14 +103,11 @@ def test_match_event_scrapes_are_skipped_before_the_season_starts(monkeypatch):
     """
     calls: list[list[str]] = []
 
-    class _FakeResult:
-        returncode = 0
-
-    def _fake_run(args, cwd=None, env=None):
+    def _fake_run(args, cwd=None, env=None, out=None):
         calls.append(args)
-        return _FakeResult()
+        return StepOutput(exit_code=0, duration_s=0.0)
 
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(run_weekly, "stream_subprocess", _fake_run)
     monkeypatch.setattr(run_weekly, "_current_gameweek", lambda: None)
     monkeypatch.setattr(run_weekly, "_season_has_started", lambda season: False)
     monkeypatch.setattr(sys, "argv", ["run_weekly.py", "--dry-run"])
@@ -128,14 +127,11 @@ def test_match_event_scrapes_run_once_the_season_is_under_way(monkeypatch):
     remember to unset."""
     calls: list[list[str]] = []
 
-    class _FakeResult:
-        returncode = 0
-
-    def _fake_run(args, cwd=None, env=None):
+    def _fake_run(args, cwd=None, env=None, out=None):
         calls.append(args)
-        return _FakeResult()
+        return StepOutput(exit_code=0, duration_s=0.0)
 
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(run_weekly, "stream_subprocess", _fake_run)
     monkeypatch.setattr(run_weekly, "_current_gameweek", lambda: None)
     monkeypatch.setattr(run_weekly, "_season_has_started", lambda season: True)
     monkeypatch.setattr(sys, "argv", ["run_weekly.py", "--dry-run"])

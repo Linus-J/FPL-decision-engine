@@ -33,16 +33,34 @@ where that's not available or not worth the time.
 
 Flags are passed straight through to scripts/run_agent.py -- pass nothing
 to use its own .env-based DRY_RUN default, same as the systemd service.
+
+Every run writes a full transcript (its own lines plus every child script's
+output) to logs/weekly/<UTC timestamp>.log and appends a one-line JSON
+summary to logs/weekly/history.jsonl -- see scripts/weekly_run_log.py, and
+scripts/weekly_history.py to read it back.
 """
 import argparse
 import logging
 import os
-import subprocess
+import signal
 import sys
-from datetime import datetime
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.weekly_run_log import (  # noqa: E402 -- needs the sys.path insert above
+    HISTORY_FILENAME,
+    RunRecord,
+    StepOutput,
+    StepRecord,
+    append_history,
+    default_log_dir,
+    start_log_session,
+    stream_subprocess,
+    utc_now_iso,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,9 +70,34 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def _run(args: list[str], env: dict[str, str] | None = None) -> int:
+def _run(
+    record: RunRecord, args: list[str], env: dict[str, str] | None = None
+) -> StepRecord:
+    """Run one step, stream its output into the transcript, and add it to
+    the run's history record. The step is named after its script path."""
+    name = args[1] if len(args) > 1 else args[0]
     logger.info("Running: %s", " ".join(args))
-    return subprocess.run(args, cwd=REPO_ROOT, env=env).returncode
+    # Recorded BEFORE it runs and filled in afterwards -- including when the
+    # run is interrupted or crashes mid-step, which is exactly the step the
+    # history most needs to name.
+    step = StepRecord(name=name)
+    record.steps.append(step)
+    out = StepOutput(exit_code=-1, duration_s=0.0)
+    try:
+        out = stream_subprocess(args, cwd=REPO_ROOT, env=env, out=out)
+    finally:
+        step.exit_code = out.exit_code
+        step.duration_s = out.duration_s
+        step.warning_lines = out.warning_lines
+        step.error_lines = out.error_lines
+        step.tracebacks = out.tracebacks
+        step.samples = out.samples
+    logger.info(
+        "%s finished: exit %d in %.1fs (%d warning, %d error, %d traceback lines)",
+        name, out.exit_code, out.duration_s,
+        out.warning_lines, out.error_lines, out.tracebacks,
+    )
+    return step
 
 
 # Steps that report success having written nothing (2026-08-28). Twice in one
@@ -87,7 +130,9 @@ def _run(args: list[str], env: dict[str, str] | None = None) -> int:
 # instant for the two that carry a timestamp instead (set-piece roles and
 # ownership snapshots). That is still a post-condition rather than a delta --
 # an idempotent re-run bumps updated_at and re-satisfies it.
-_POSTCONDITION_WARNINGS: list[str] = []
+#
+# Warnings are kept on each step's StepRecord (see _run_or_warn), so they also
+# land in logs/weekly/history.jsonl and can be compared across weeks.
 
 
 def _postcondition_warning(step_name: str, label: str, count: int | None) -> str | None:
@@ -135,6 +180,7 @@ def _count_rows(sql: str, params: dict) -> int | None:
 
 
 def _run_or_warn(
+    record: RunRecord,
     step_name: str,
     args: list[str],
     env: dict[str, str] | None = None,
@@ -143,20 +189,24 @@ def _run_or_warn(
 ) -> None:
     """Run a best-effort step. ``postcondition`` is (label, sql, params) naming
     the data the step must leave behind."""
-    code = _run(args, env=env)
-    if code != 0:
+    step = _run(record, args, env=env)
+    step.name = step_name
+    if step.exit_code != 0:
         logger.warning(
             "%s exited with code %d -- continuing with whatever data is already "
             "in the DB (this step is best-effort, never blocks the rest of the run)",
-            step_name, code,
+            step_name, step.exit_code,
         )
     if postcondition is None:
         return
     label, sql, params = postcondition
-    warning = _postcondition_warning(step_name, label, _count_rows(sql, params))
+    count = _count_rows(sql, params)
+    step.postcondition_label = label
+    step.postcondition_count = count
+    warning = _postcondition_warning(step_name, label, count)
     if warning:
         logger.warning(warning)
-        _POSTCONDITION_WARNINGS.append(warning)
+        step.postcondition_warning = warning
 
 
 def _season_has_started(season: str) -> bool:
@@ -242,13 +292,76 @@ def main() -> None:
         "--skip-match-events", action="store_true",
         help="Skip FBref/WhoScored (no browser available, or not worth the time this week)",
     )
+    parser.add_argument(
+        "--log-dir", type=Path, default=None,
+        help="Where the run transcript and history.jsonl go "
+             "(default: $FPL_WEEKLY_LOG_DIR, else logs/weekly/)",
+    )
     args = parser.parse_args()
 
+    log_dir = args.log_dir or default_log_dir(REPO_ROOT)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    session = start_log_session(log_dir, stamp)
+    record = RunRecord(
+        started_at=utc_now_iso(),
+        argv=sys.argv[1:],
+        season=args.season,
+        log_file=str(session.log_path),
+    )
+    record.git_sha, record.git_dirty = _git_state()
+    started = time.monotonic()
+    logger.info("Run transcript: %s", session.log_path)
+
+    # Closing the terminal or `kill` would otherwise end the process without
+    # a Python exception, and the run would vanish from the history.
+    def _as_interrupt(signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    previous_handlers = {
+        sig: signal.signal(sig, _as_interrupt) for sig in (signal.SIGTERM, signal.SIGHUP)
+    }
+
+    final_status: str | None = None
+    try:
+        _run_pipeline(args, record)
+    except KeyboardInterrupt:
+        final_status = "interrupted"
+        raise
+    except Exception:
+        final_status = "crashed"
+        logger.exception("run_weekly crashed")
+        raise
+    finally:
+        record.finalise(started, status=final_status)
+        append_history(log_dir / HISTORY_FILENAME, record)
+        logger.info(
+            "Run %s in %.0fs -- history: %s",
+            record.status.upper(), record.duration_s or 0.0, log_dir / HISTORY_FILENAME,
+        )
+        session.close()
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
+
+
+def _git_state() -> tuple[str | None, bool | None]:
+    """(HEAD sha, dirty) for the history record; (None, None) if git is unavailable."""
+    try:
+        from data.run_manifest import git_state
+
+        return git_state()
+    except Exception as exc:  # noqa: BLE001 -- missing provenance is logged, never fatal
+        logger.warning("Could not read git state for the run history: %s", exc)
+        return None, None
+
+
+def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
+    """The weekly steps, in order. Every step lands in ``record``."""
     # Post-condition scope. Both are resolved BEFORE any step runs: the
     # gameweek from the live feed (the local DB is a week stale at this point
     # -- see _last_finished_gameweek), and the wall-clock instant for the two
     # tables that carry a timestamp but no gameweek.
     target_gw = _last_finished_gameweek(args.season)
+    record.target_gw = target_gw
     run_started = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")
     if target_gw is None:
         logger.warning(
@@ -258,9 +371,18 @@ def main() -> None:
     else:
         logger.info("Post-conditions scoped to GW%d (last finished)", target_gw)
 
+    match_event_steps = (
+        "scripts/scrape_fbref.py", "scripts/scrape_whoscored.py", "scripts/scrape_setpieces.py",
+    )
     if args.skip_match_events:
         logger.info("Skipping FBref/WhoScored match-event refresh (--skip-match-events)")
+        record.steps.extend(
+            StepRecord(name=n, skipped="--skip-match-events") for n in match_event_steps
+        )
     elif not _season_has_started(args.season):
+        record.steps.extend(
+            StepRecord(name=n, skipped="season not started") for n in match_event_steps
+        )
         logger.info(
             "Skipping FBref/WhoScored/set-piece refresh — %s has no played "
             "gameweeks yet, so there are no match events to collect. Resumes "
@@ -276,6 +398,7 @@ def main() -> None:
         # headed unless the user has already set an explicit override.
         fbref_env = {**os.environ, "FBREF_HEADED": os.environ.get("FBREF_HEADED", "1")}
         _run_or_warn(
+            record,
             "scripts/scrape_fbref.py",
             [sys.executable, "scripts/scrape_fbref.py", args.season],
             env=fbref_env,
@@ -287,6 +410,7 @@ def main() -> None:
             ),
         )
         _run_or_warn(
+            record,
             "scripts/scrape_whoscored.py",
             [sys.executable, "scripts/scrape_whoscored.py", args.season],
             # WhoScored only PATCHES rows FBref already created, so a row
@@ -306,6 +430,7 @@ def main() -> None:
         # with transfers and managers, so this is refreshed rather than
         # scraped once -- write_setpiece_roles updates in place.
         _run_or_warn(
+            record,
             "scripts/scrape_setpieces.py",
             [sys.executable, "scripts/scrape_setpieces.py", args.season],
             env=fbref_env,
@@ -335,6 +460,7 @@ def main() -> None:
     # projection, it does not invalidate the week's decision.
     if _season_has_started(args.season):
         _run_or_warn(
+            record,
             "scripts/scrape_understat_xg.py",
             [sys.executable, "scripts/scrape_understat_xg.py", args.season],
             # xg > 0, not a row count: the failure mode this exists to catch
@@ -352,8 +478,14 @@ def main() -> None:
         )
 
     gw = _current_gameweek()
-    if gw:
+    record.current_gw = gw
+    if not gw:
+        record.steps.append(
+            StepRecord(name="scripts/ingest_ownership.py", skipped="current gameweek unknown")
+        )
+    else:
         _run_or_warn(
+            record,
             "scripts/ingest_ownership.py",
             [sys.executable, "scripts/ingest_ownership.py", str(gw)],
             postcondition=(
@@ -367,8 +499,7 @@ def main() -> None:
     if args.chip:
         agent_args.extend(["--chip", args.chip])
 
-    agent_code = _run(agent_args)
-    logger.info("run_agent.py exited with code %d", agent_code)
+    agent_code = _run(record, agent_args).exit_code
 
     # P2.3 (2026-08-16): score the gameweek that just finished, for the real
     # bot and every persona. Without this the season produces a full record of
@@ -390,6 +521,7 @@ def main() -> None:
     # needs actually exists. Same argument the data-quality gate below already
     # makes for running after run_agent rather than before.
     _run_or_warn(
+        record,
         "scripts/backfill_decision_outcomes.py",
         [sys.executable, "scripts/backfill_decision_outcomes.py", "--season", args.season],
     )
@@ -409,6 +541,7 @@ def main() -> None:
     # ACTUALLY made on, which is the question worth answering. Warn-only: a
     # blocked week is worse than a week decided on slightly stale data.
     _run_or_warn(
+        record,
         "scripts/data_quality_gate.py",
         [sys.executable, "scripts/data_quality_gate.py"],
     )
@@ -423,6 +556,7 @@ def main() -> None:
     # --no-push keeps the weekly run from touching a remote on its own; the
     # commit is local and the checklist covers publishing.
     _run_or_warn(
+        record,
         "scripts/export_site_data.py",
         [sys.executable, "scripts/export_site_data.py", "--no-push"],
     )
@@ -436,12 +570,14 @@ def main() -> None:
     # that catches that class. Warn-only for the same reason as the gate: a
     # blocked week is worse than a week that needs a look.
     _run_or_warn(
+        record,
         "scripts/preflight.py",
         [sys.executable, "scripts/preflight.py"],
     )
 
-    sim_code = _run([sys.executable, "scripts/run_simulations.py", "--season", args.season])
-    logger.info("run_simulations.py exited with code %d", sim_code)
+    sim_code = _run(
+        record, [sys.executable, "scripts/run_simulations.py", "--season", args.season]
+    ).exit_code
     if sim_code != 0:
         logger.warning(
             "Simulation batch reported an error (exit %d) -- check the log above", sim_code
@@ -450,15 +586,33 @@ def main() -> None:
     # Re-reported together: a warning 200 lines up a scrape log is a warning
     # nobody reads, and these are precisely the failures that look like
     # success at the exit-code level.
-    if _POSTCONDITION_WARNINGS:
+    postcondition_warnings = record.postcondition_warnings()
+    if postcondition_warnings:
         logger.warning(
             "%d step(s) finished without producing their data:",
-            len(_POSTCONDITION_WARNINGS),
+            len(postcondition_warnings),
         )
-        for warning in _POSTCONDITION_WARNINGS:
+        for warning in postcondition_warnings:
             logger.warning("  - %s", warning)
     else:
         logger.info("All step post-conditions satisfied")
+
+    # Non-zero exits were logged once, mid-run, and never again -- so a run
+    # where the quality gate and preflight both failed still ended on "All
+    # step post-conditions satisfied".
+    failed = [s for s in record.steps if s.exit_code not in (0, None)]
+    if failed:
+        logger.warning("%d step(s) exited non-zero:", len(failed))
+        for step in failed:
+            logger.warning("  - %s (exit %d)", step.name, step.exit_code)
+
+    # Steps that logged errors or tracebacks but exited 0. Reported, but not
+    # counted against the run: retries that recovered look exactly like this.
+    for step in (s for s in record.steps if s.noisy):
+        logger.warning(
+            "%s exited 0 but logged %d error line(s) and %d traceback(s) -- see the transcript",
+            step.name, step.error_lines, step.tracebacks,
+        )
 
 
 if __name__ == "__main__":
