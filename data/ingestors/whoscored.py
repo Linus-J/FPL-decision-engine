@@ -213,6 +213,29 @@ def sum_by_gameweek(
     return totals, unmatched
 
 
+def split_by_minutes(
+    counts: dict[str, int], rows: list[tuple[int, int]],
+) -> dict[int, dict[str, int]]:
+    """Share one gameweek's counts across a player's match rows in proportion
+    to minutes played (equally if none are recorded), in whole numbers that
+    sum exactly to the total (largest remainder)."""
+    weights = [max(m, 0) for _, m in rows]
+    if sum(weights) == 0:
+        weights = [1] * len(rows)
+    total_w = sum(weights)
+    out: dict[int, dict[str, int]] = {row_id: {} for row_id, _ in rows}
+    for field, value in counts.items():
+        shares = [value * w / total_w for w in weights]
+        floors = [int(x) for x in shares]
+        left = int(value) - sum(floors)
+        order = sorted(range(len(rows)), key=lambda i: shares[i] - floors[i], reverse=True)
+        for i in order[:left]:
+            floors[i] += 1
+        for (row_id, _), v in zip(rows, floors, strict=True):
+            out[row_id][field] = v
+    return out
+
+
 def _write_defensive_counts(season: str, totals: dict[tuple[int, int], dict[str, int]]) -> int:
     """UPDATE existing player_match_events rows (written by fbref.py) with the
     richer WhoScored counts. Never INSERTs — a player/gameweek with no
@@ -231,30 +254,50 @@ def _write_defensive_counts(season: str, totals: dict[tuple[int, int], dict[str,
     written = 0
     try:
         # A player with two matches in one gameweek has two rows here, and the
-        # totals are per (player, gameweek): writing them into both would
-        # double every defensive action, and bonus is recomputed per match
-        # (audit 2026-12-04). There is no per-row kickoff to split them on, so
-        # those rows keep FBref's own counts, and the skip is reported.
-        multi = {
-            (int(r[0]), int(r[1])) for r in db.execute(
-                text(
-                    "SELECT player_id, gameweek FROM player_match_events "
-                    "WHERE season = :season AND gameweek IS NOT NULL "
-                    "GROUP BY player_id, gameweek HAVING COUNT(*) > 1"
-                ),
-                {"season": season},
-            ).fetchall()
-        }
-        skipped = [key for key in totals if key in multi]
-        if skipped:
-            logger.warning(
-                "WhoScored %s: %d player-gameweek(s) have more than one match "
-                "(double gameweeks) and were left with FBref's counts, not "
-                "patched -- per-match WhoScored counts cannot be placed on them",
-                season, len(skipped),
+        # totals are per (player, gameweek). Writing the total into both would
+        # double every defensive action; skipping them (the first fix,
+        # 2026-12-04) left both at FBref's counts, which carry no defensive
+        # data at all this season. The rows have no kickoff to place each
+        # WhoScored match on, so the gameweek total is SPLIT across them by
+        # minutes played: the player's total -- what the DefCon rates read --
+        # is exact, and the per-match split is an approximation for bonus.
+        rows_by_key: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        for row_id, pid, gw, minutes in db.execute(
+            text(
+                "SELECT id, player_id, gameweek, minutes FROM player_match_events "
+                "WHERE season = :season AND gameweek IS NOT NULL AND (player_id, gameweek) IN ("
+                "  SELECT player_id, gameweek FROM player_match_events "
+                "  WHERE season = :season AND gameweek IS NOT NULL "
+                "  GROUP BY player_id, gameweek HAVING COUNT(*) > 1)"
+            ),
+            {"season": season},
+        ).fetchall():
+            rows_by_key.setdefault((int(pid), int(gw)), []).append((int(row_id), int(minutes or 0)))
+        split = 0
+        for key, rows in rows_by_key.items():
+            if key not in totals:
+                continue
+            for row_id, counts in split_by_minutes(totals[key], rows).items():
+                db.execute(
+                    text("""
+                        UPDATE player_match_events
+                        SET tackles = :tackles, interceptions = :interceptions,
+                            clearances = :clearances, blocks = :blocks,
+                            recoveries = :recoveries, dribbles = :dribbles,
+                            source = 'fbref+whoscored'
+                        WHERE id = :row_id
+                    """),
+                    {**counts, "row_id": row_id},
+                )
+                written += 1
+            split += 1
+        if split:
+            logger.info(
+                "WhoScored %s: %d double-gameweek player total(s) split across "
+                "their matches by minutes played", season, split,
             )
         for (pid, gw), counts in totals.items():
-            if (pid, gw) in multi:
+            if (pid, gw) in rows_by_key:
                 continue
             result = db.execute(
                 text("""
