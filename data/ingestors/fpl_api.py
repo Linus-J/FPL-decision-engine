@@ -241,6 +241,14 @@ def upsert_gameweeks(bootstrap: dict, season: str = "2026-27") -> None:
         db.close()
 
 
+# Above this share of the listed pool newly missing in one sync, the bootstrap
+# is treated as truncated rather than as a mass departure. Half, because real
+# mass departures are large: the 2026-07-30 sync legitimately marked 193
+# players departed at once (~27% of the pool), and a season rollover drops
+# the relegated clubs' squads plus the summer's releases.
+MAX_DEPARTED_FRACTION = 0.5
+
+
 def upsert_players(bootstrap: dict) -> None:
     db = get_session()
     try:
@@ -357,6 +365,21 @@ def upsert_players(bootstrap: dict) -> None:
                 .filter(Player.code.isnot(None), ~Player.code.in_(seen_codes))
                 .all()
             )
+            newly_departed = sum(1 for sp in stale_players if sp.status != "u")
+            # Audit 2026-12-04: only an EMPTY bootstrap was guarded. A
+            # truncated one (a partial response that still parses) would mark
+            # everyone it left out as departed, and the departure gate would
+            # then force the bot to sell them. Real mass departures happen
+            # too (see MAX_DEPARTED_FRACTION), so the bar is set high.
+            if newly_departed > MAX_DEPARTED_FRACTION * len(seen_codes):
+                logger.error(
+                    "The bootstrap would mark %d players departed against %d "
+                    "listed -- more than %.0f%%, so it is treated as truncated "
+                    "and nobody is marked. Re-run the ingest; if FPL really has "
+                    "dropped that many, raise MAX_DEPARTED_FRACTION for one run.",
+                    newly_departed, len(seen_codes), MAX_DEPARTED_FRACTION * 100,
+                )
+                stale_players = []
             for sp in stale_players:
                 if sp.status != "u":
                     sp.status = "u"

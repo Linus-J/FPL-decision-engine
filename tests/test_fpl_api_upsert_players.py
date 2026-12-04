@@ -48,10 +48,15 @@ def _element(code: int, web_name: str, team: int = 1, status: str = "a") -> dict
     }
 
 
+# A realistic share: one leaver in a pool of ten. The upsert treats a
+# bootstrap missing half its pool as truncated (see below).
+_OTHERS = [_element(100 + i, f"Other{i}") for i in range(9)]
+
+
 def test_upsert_players_marks_a_player_missing_from_the_bootstrap_as_departed(session):
-    fpl_api.upsert_players({"elements": [_element(1, "Stays"), _element(2, "Leaves")]})
+    fpl_api.upsert_players({"elements": [_element(1, "Stays"), _element(2, "Leaves"), *_OTHERS]})
     # Next sync: "Leaves" (code=2) no longer appears in the bootstrap at all.
-    fpl_api.upsert_players({"elements": [_element(1, "Stays")]})
+    fpl_api.upsert_players({"elements": [_element(1, "Stays"), *_OTHERS]})
 
     stays = session.query(Player).filter_by(code=1).one()
     leaves = session.query(Player).filter_by(code=2).one()
@@ -68,12 +73,24 @@ def test_upsert_players_does_not_touch_players_still_present(session):
 
 
 def test_upsert_players_does_not_downgrade_an_already_departed_player_twice(session):
-    fpl_api.upsert_players({"elements": [_element(1, "Stays"), _element(2, "Leaves")]})
-    fpl_api.upsert_players({"elements": [_element(1, "Stays")]})
+    fpl_api.upsert_players({"elements": [_element(1, "Stays"), _element(2, "Leaves"), *_OTHERS]})
+    fpl_api.upsert_players({"elements": [_element(1, "Stays"), *_OTHERS]})
     left_at = session.query(Player).filter_by(code=2).one().updated_at
 
     # A later sync where they're STILL absent must not keep bumping updated_at
     # every single run (only the transition a->u should log/touch the row).
-    fpl_api.upsert_players({"elements": [_element(1, "Stays")]})
+    fpl_api.upsert_players({"elements": [_element(1, "Stays"), *_OTHERS]})
     still_left_at = session.query(Player).filter_by(code=2).one().updated_at
     assert left_at == still_left_at
+
+
+def test_a_truncated_bootstrap_marks_nobody_departed(session, caplog):
+    """Audit 2026-12-04: only an empty bootstrap was guarded. One that came
+    back with half the pool would have marked the other half departed, and
+    the departure gate would then force the bot to sell them."""
+    pool = [_element(i, f"P{i}") for i in range(1, 21)]
+    fpl_api.upsert_players({"elements": pool})
+    fpl_api.upsert_players({"elements": pool[:6]})
+
+    assert session.query(Player).filter_by(status="u").count() == 0
+    assert "truncated" in caplog.text
