@@ -64,6 +64,10 @@ from scripts.weekly_run_log import (  # noqa: E402 -- needs the sys.path insert 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+# scripts/run_agent.py's EXIT_STALE_INPUTS. Copied, not imported: importing
+# run_agent pulls in the whole engine before the first step runs.
+AGENT_EXIT_STALE_INPUTS = 3
+
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
 )
@@ -608,11 +612,22 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
     #
     # --no-push keeps the weekly run from touching a remote on its own; the
     # commit is local and the checklist covers publishing.
-    _run_or_warn(
-        record,
-        "scripts/export_site_data.py",
-        [sys.executable, "scripts/export_site_data.py", "--no-push"],
-    )
+    #
+    # Only when run_agent produced a decision (2026-12-04): after an engine
+    # error (1) or a refusal (2) there is nothing new, and the export would
+    # republish the previous one under this week's run. 3 is "decided on stale
+    # inputs" -- a real decision, so it is published.
+    if agent_code in (0, AGENT_EXIT_STALE_INPUTS):
+        _run_or_warn(
+            record,
+            "scripts/export_site_data.py",
+            [sys.executable, "scripts/export_site_data.py", "--no-push"],
+        )
+    else:
+        record.steps.append(StepRecord(
+            name="scripts/export_site_data.py",
+            skipped=f"run_agent.py exited {agent_code}: no new decision to publish",
+        ))
 
     # P4 (2026-08-17): the decision SURFACE, after the gate has checked the
     # data it was built from. The gate answers "is the data plausible"; this

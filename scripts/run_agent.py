@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,6 +24,66 @@ from data.ingestors.odds_api import ingest_odds_sync, log_odds_coverage
 from data.ingestors.understat import run_understat_ingest
 from data.run_manifest import manifest_context, record_run
 from optimiser.chips import Chip
+
+# Exit codes beyond 0 (decided) and 1 (engine error). run_weekly skips the site
+# export on REFUSED, since there is no new decision to publish.
+EXIT_REFUSED = 2
+EXIT_STALE_INPUTS = 3
+
+INGEST_ATTEMPTS = 2
+INGEST_RETRY_WAIT_S = 30.0
+
+
+def _ingest_fpl(season: str) -> tuple[Path | None, Exception | None]:
+    """Run the full FPL ingest, retrying once. Returns (archive path, the
+    last error or None).
+
+    Audit 2026-12-04: a failure here was logged as "skipped" at WARNING and
+    the decision went ahead on last week's prices, injury news and fixtures,
+    exiting 0. A retry clears the usual cause (a timeout or a 5xx); what is
+    left is returned so the caller decides how loudly to fail."""
+    error: Exception | None = None
+    for attempt in range(1, INGEST_ATTEMPTS + 1):
+        try:
+            return asyncio.run(run_full_ingest(season)), None
+        except Exception as exc:  # noqa: BLE001 -- reported and acted on by the caller
+            error = exc
+            logging.getLogger().error(
+                "FPL ingest failed (attempt %d of %d): %s", attempt, INGEST_ATTEMPTS, exc,
+            )
+            if attempt < INGEST_ATTEMPTS:
+                time.sleep(INGEST_RETRY_WAIT_S)
+    return None, error
+
+
+def _decision_deadline_passed(season: str) -> bool | None:
+    """Has the deadline of the gameweek the local DB calls "next" passed?
+
+    True means the DB is a gameweek behind. None means it cannot tell (no
+    next gameweek, or an unreadable DB), which the caller treats as unsafe."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    from data.db import get_session
+
+    try:
+        db = get_session()
+        try:
+            deadline = db.execute(
+                text("SELECT deadline_time FROM gameweeks WHERE season = :s AND is_next = 1"),
+                {"s": season},
+            ).scalar()
+        finally:
+            db.close()
+    except Exception as exc:  # noqa: BLE001 -- unknown is reported as unknown
+        logging.getLogger().warning("Could not read the next deadline: %s", exc)
+        return None
+    if deadline is None:
+        return None
+    if isinstance(deadline, str):
+        deadline = datetime.fromisoformat(deadline)
+    return deadline <= datetime.now(UTC).replace(tzinfo=None)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -68,11 +129,17 @@ def main() -> None:
     # alters existing ones, so this is safe to run every week.
     init_db()
 
-    archive_path = None
-    try:
-        archive_path = asyncio.run(run_full_ingest(args.season))
-    except Exception as exc:
-        logging.getLogger().warning("Full FPL ingest skipped: %s", exc)
+    archive_path, ingest_error = _ingest_fpl(args.season)
+    if ingest_error is not None and _decision_deadline_passed(args.season) is not False:
+        # The DB still names a gameweek whose deadline has gone as "next", so
+        # deciding now would write a decision for the wrong gameweek, and
+        # _load_squad_state would read it back as the squad from then on.
+        logging.getLogger().error(
+            "Refusing to decide: the FPL ingest failed (%s) and the local "
+            "database is a gameweek behind. Re-run once FPL is reachable.",
+            ingest_error,
+        )
+        sys.exit(EXIT_REFUSED)
 
     try:
         ingest_odds_sync()
@@ -129,6 +196,17 @@ def main() -> None:
         logging.getLogger().info("Decision written to %s", args.json_out)
 
     print(json.dumps(output, indent=2, default=str))
+
+    if ingest_error is not None:
+        # Decided, but on last sync's prices, injury news and fixtures. Not a
+        # "skipped" warning any more (audit 2026-12-04): the exit code is what
+        # run_weekly's history records, so this is what makes it visible.
+        logging.getLogger().error(
+            "This decision was made WITHOUT a fresh FPL ingest (%s): prices, "
+            "injury flags and fixtures are from the last successful sync.",
+            ingest_error,
+        )
+        sys.exit(EXIT_STALE_INPUTS)
 
 
 if __name__ == "__main__":
