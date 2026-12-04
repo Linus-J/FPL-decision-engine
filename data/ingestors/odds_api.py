@@ -55,7 +55,7 @@ def _normalise(home: float, draw: float, away: float) -> tuple[float, float, flo
 
 def _extract_h2h(
     bookmakers: list[dict], home_team_name: str, away_team_name: str
-) -> tuple[float, float, float]:
+) -> tuple[float, float, float] | None:
     """Real bug found 2026-07-28 (data-completeness audit): this used to sort
     the two non-Draw outcome names ALPHABETICALLY and assign the first to
     home, the second to away -- with no reference to which team is actually
@@ -75,11 +75,14 @@ def _extract_h2h(
                     outcomes.get("Draw", 0.33),
                     outcomes[away_team_name],
                 )
-    return 0.33, 0.33, 0.33
+    # No bookmaker priced this match (2026-12-04). This used to return a flat
+    # 0.33/0.33/0.33, which was stored as a real snapshot and, being the
+    # newest, replaced the fixture's last real price in every as-of read.
+    return None
 
 
 def _cs_from_h2h(
-    home_win: float, draw: float, away_win: float, over25: float = 0.0
+    home_win: float, draw: float, away_win: float, over25: float | None = None
 ) -> tuple[float, float]:
     """(P(home keeps a clean sheet), P(away keeps a clean sheet)).
 
@@ -115,9 +118,14 @@ def _cs_from_h2h(
     return clean_sheet_probs_from_odds(home_win, draw, away_win, over25)
 
 
-def _extract_over25(bookmakers: list[dict]) -> float:
+def _extract_over25(bookmakers: list[dict]) -> float | None:
     """Implied P(over 2.5 goals) from the totals market, de-vigged against the
-    paired under. Returns 0.0 if the 2.5 line is not offered."""
+    paired under. None if the 2.5 line is not offered.
+
+    Was 0.0 until 2026-12-04, and the 0.0 was stored: 4 of the 10 GW14
+    fixtures went from about 0.6 to 0.0 between two fetches because the
+    provider omitted the totals market from one response. Real values run
+    0.42-0.71; ``COALESCE(over25_prob, ..., 0.5)`` cannot catch a 0.0."""
     for bm in bookmakers:
         for market in bm.get("markets", []):
             if market["key"] != "totals":
@@ -132,7 +140,22 @@ def _extract_over25(bookmakers: list[dict]) -> float:
                     under = _implied_prob(o["price"])
             if over and under:
                 return round(over / (over + under), 3)
-    return 0.0
+    return None
+
+
+def _last_real_over25(db, fixture_id: int) -> float | None:
+    """The fixture's most recent stored over-2.5 price that is a real one.
+
+    ``> 0`` rather than ``IS NOT NULL``: rows written before 2026-12-04 hold
+    0.0 for "not offered", and carrying one of those forward would re-create
+    the bug this exists to avoid."""
+    return db.execute(
+        text(
+            "SELECT over25_prob FROM fixture_odds WHERE fixture_id = :f "
+            "AND over25_prob > 0 ORDER BY fetched_at DESC LIMIT 1"
+        ),
+        {"f": fixture_id},
+    ).scalar()
 
 
 # FPL's short names against the bookmakers' full club names, for the four
@@ -248,6 +271,8 @@ async def ingest_odds() -> int:
         odds_data = await _fetch_odds(session)
 
     upserted = 0
+    skipped_no_h2h = 0
+    missing_totals = 0
     db = get_session()
     try:
         for event in odds_data:
@@ -264,10 +289,25 @@ async def ingest_odds() -> int:
                 continue
 
             bookmakers = event.get("bookmakers", [])
-            home_win, draw, away_win = _extract_h2h(
+            h2h = _extract_h2h(
                 bookmakers, event.get("home_team", ""), event.get("away_team", "")
             )
+            if h2h is None:
+                # Write nothing: the fixture's previous real snapshot stays the
+                # latest, which is better than a flat prior posing as a price.
+                skipped_no_h2h += 1
+                continue
+            home_win, draw, away_win = h2h
             over25 = _extract_over25(bookmakers)
+            if over25 is None:
+                # The totals line moves far less than the result price between
+                # fetches, so the last real one is a better estimate than none.
+                # With no history, 0.0: the column is NOT NULL, so 0.0 is the
+                # stored "not offered" sentinel, and every reader treats it as
+                # absent (team_goals ignores over25 <= 0; the features read
+                # NULLIF(over25_prob, 0) and default to 0.5).
+                over25 = _last_real_over25(db, fixture_id) or 0.0
+                missing_totals += 1
             home_cs, away_cs = _cs_from_h2h(home_win, draw, away_win, over25)
 
             # Append-only (finding L4): one row per fetch, keyed
@@ -291,6 +331,17 @@ async def ingest_odds() -> int:
 
         db.commit()
         logger.info("Odds ingest complete: %d fixture snapshots appended", upserted)
+        if skipped_no_h2h:
+            logger.warning(
+                "Odds: %d matched event(s) had no h2h price and were not stored",
+                skipped_no_h2h,
+            )
+        if missing_totals:
+            logger.warning(
+                "Odds: %d snapshot(s) had no over/under 2.5 market -- carried the "
+                "fixture's last real price forward (0.0 = not offered, if it never had one)",
+                missing_totals,
+            )
         return upserted
     finally:
         db.close()

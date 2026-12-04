@@ -29,9 +29,10 @@ def test_extract_h2h_does_not_swap_when_away_team_sorts_first_alphabetically():
     assert home_win > away_win
 
 
-def test_extract_h2h_missing_team_name_falls_back_to_default():
+def test_extract_h2h_missing_team_name_is_unpriced():
+    """Was a flat 0.33/0.33/0.33 until 2026-12-04; see test_odds_missing_markets.py."""
     bookmakers = [{"markets": [{"key": "h2h", "outcomes": [{"name": "Draw", "price": 4.0}]}]}]
-    assert _extract_h2h(bookmakers, "Wolves", "Arsenal") == (0.33, 0.33, 0.33)
+    assert _extract_h2h(bookmakers, "Wolves", "Arsenal") is None
 
 
 def test_match_fixture_requires_both_home_and_away_to_match():

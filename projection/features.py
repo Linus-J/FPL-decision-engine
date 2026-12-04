@@ -449,7 +449,7 @@ def load_fixture_odds(season: str | None = None) -> pd.DataFrame:
                 CASE WHEN s.was_home
                      THEN COALESCE(o.away_cs_prob, l.away_cs_prob, 0.2)
                      ELSE COALESCE(o.home_cs_prob, l.home_cs_prob, 0.2) END AS opp_cs_prob,
-                COALESCE(o.over25_prob, l.over25_prob, 0.5) AS over25_prob
+                COALESCE(NULLIF(o.over25_prob, 0), l.over25_prob, 0.5) AS over25_prob
             FROM player_gw_stats s
             LEFT JOIN gameweeks g ON g.id = s.gameweek AND g.season = s.season
             LEFT JOIN {historical_odds} o
@@ -511,7 +511,10 @@ def add_odds_features(df: pd.DataFrame, odds: pd.DataFrame) -> pd.DataFrame:
     merged = _merge_on_fixture(df, odds, list(ODDS_FEATURE_COLS))
     merged["my_cs_prob"] = merged["my_cs_prob"].fillna(0.2)
     merged["opp_cs_prob"] = merged["opp_cs_prob"].fillna(0.2)
-    merged["over25_prob"] = merged["over25_prob"].fillna(0.5)
+    # 0.0 is fixture_odds' "totals market not offered" (the column is NOT
+    # NULL). Real prices run 0.42-0.71, so a 0.0 is never a real one, and fed
+    # through as a feature it was a value training never saw (2026-12-04).
+    merged["over25_prob"] = merged["over25_prob"].where(merged["over25_prob"] > 0).fillna(0.5)
     return merged
 
 
