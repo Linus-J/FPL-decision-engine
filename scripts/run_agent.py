@@ -22,7 +22,7 @@ from data.ingestors.fpl_api import run_full_ingest
 from data.ingestors.injury_parser import run_injury_parser
 from data.ingestors.odds_api import ingest_odds_sync, log_odds_coverage
 from data.ingestors.understat import run_understat_ingest
-from data.run_manifest import manifest_context, record_run
+from data.run_manifest import decision_gameweek, manifest_context, record_run
 from optimiser.chips import Chip
 
 # Exit codes beyond 0 (decided) and 1 (engine error). run_weekly skips the site
@@ -168,7 +168,9 @@ def main() -> None:
     # Recorded before the decision is made, so every decision row carries the
     # id of the run that wrote it. A null archive_path means this run decided
     # without a raw copy of its inputs (the ingest above was skipped).
-    manifest_id = record_run("decision", season=args.season, archive_path=archive_path)
+    manifest_id = record_run(
+        "decision", season=args.season, gameweek=decision_gameweek(), archive_path=archive_path,
+    )
     with manifest_context(manifest_id):
         decision = decision_engine.run(
             season=args.season,

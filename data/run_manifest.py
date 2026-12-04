@@ -15,6 +15,7 @@ import contextvars
 import dataclasses
 import hashlib
 import json
+import logging
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -83,6 +84,23 @@ def git_state() -> tuple[str | None, bool]:
     sha = _git(["rev-parse", "HEAD"])
     status = _git(["status", "--porcelain", "--untracked-files=no"])
     return sha, bool(status)
+
+
+logger = logging.getLogger(__name__)
+
+
+def decision_gameweek() -> int | None:
+    """The gameweek being decided (the DB's ``is_next``), or None if it cannot
+    be read. Stamped on decision and simulation manifests, which recorded a
+    NULL gameweek on every row until 2026-12-04, so a run could not be tied
+    to the gameweek it decided without joining through its results."""
+    try:
+        from projection.pipeline import _get_current_and_next_gw
+
+        return int(_get_current_and_next_gw()[1])
+    except Exception as exc:  # noqa: BLE001 -- provenance is best-effort
+        logger.warning("Could not resolve the decision gameweek for the manifest: %s", exc)
+        return None
 
 
 def record_run(

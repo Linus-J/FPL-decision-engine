@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 
 from data.db import get_session, init_db
-from data.run_manifest import manifest_context, record_run
+from data.run_manifest import decision_gameweek, manifest_context, record_run
 from simulation.personas import load_or_create_personas
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ def run_all_personas(season: str) -> dict[int, dict]:
     manifest_id = record_run(
         "simulation",
         season=season,
+        gameweek=decision_gameweek(),
         notes="per-persona parameters are in sim_managers; base strategy config recorded here",
     )
     db = get_session()

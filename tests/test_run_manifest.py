@@ -111,3 +111,22 @@ def test_decision_rows_outside_a_run_have_no_manifest():
         assert row.manifest_id is None
     finally:
         db.close()
+
+
+def test_decision_gameweek_reads_the_next_gameweek(monkeypatch):
+    import projection.pipeline as pipeline
+    from data.run_manifest import decision_gameweek
+
+    monkeypatch.setattr(pipeline, "_get_current_and_next_gw", lambda: (13, 14))
+    assert decision_gameweek() == 14
+
+
+def test_decision_gameweek_is_none_when_unreadable(monkeypatch):
+    import projection.pipeline as pipeline
+    from data.run_manifest import decision_gameweek
+
+    def boom():
+        raise RuntimeError("no gameweeks table")
+
+    monkeypatch.setattr(pipeline, "_get_current_and_next_gw", boom)
+    assert decision_gameweek() is None
