@@ -296,6 +296,14 @@ def _bands_from_proba(proba_row, classes) -> tuple[float, float, float]:
     return out[0], out[1], out[2]
 
 
+# FPL status flags that mean the player will not play: injured, unavailable,
+# suspended, and not available (e.g. ineligible against a parent club). 'n'
+# was missing until 2026-12-04, so those players kept a projection and only
+# the injury-severity discount touched them. The single source for the
+# pipeline's zeroing step as well as the override below.
+UNAVAILABLE_STATUSES: tuple[str, ...] = ("i", "u", "s", "n")
+
+
 def apply_availability_override(
     p0: float, p1: float, p2: float, status: str | None, cop: float | None
 ) -> tuple[float, float, float]:
@@ -308,7 +316,7 @@ def apply_availability_override(
       0–1), moving the rest to DNP;
     - otherwise ('a'/None) → unchanged.
     """
-    if status in ("i", "u", "s"):
+    if status in UNAVAILABLE_STATUSES:
         return (1.0, 0.0, 0.0)
     if status == "d":
         c = 1.0 if cop is None else max(0.0, min(1.0, cop))

@@ -12,6 +12,7 @@ from data.overrides import load_start_probability_caps
 from optimiser.rotation_risk import apply_rotation_risk
 from projection import assemble
 from projection.cold_start import cold_start_projections, prior_season_of
+from projection.minutes_model import UNAVAILABLE_STATUSES
 from projection.minutes_model import _build_features as _minutes_features
 from projection.minutes_model import train as train_minutes
 
@@ -118,7 +119,18 @@ def _apply_injury_severity_discount(
 ) -> pd.DataFrame:
     if "injury_severity" not in players.columns or projections_df.empty:
         return projections_df
-    severity_by_id = players.set_index("id")["injury_severity"].fillna(0).astype(int)
+    severity = players.set_index("id")["injury_severity"].fillna(0).astype(int)
+    if "status" in players.columns:
+        # Only news AHEAD of the status flag (2026-12-04). A 'd' player's
+        # playing mass is already scaled by chance_of_playing in
+        # minutes_model.apply_availability_override, and the injury parser
+        # gives every 'd' player severity >= 1 -- so discounting them here
+        # priced the same FPL flag twice, in every horizon week: McAtee (d,
+        # 75%) went 2.95 -> 0.96 xPts for GW14-18. Unavailable statuses are
+        # zeroed separately. That leaves status 'a' with injury news.
+        status = players.set_index("id")["status"]
+        severity = severity.where(status.reindex(severity.index).eq("a"), 0)
+    severity_by_id = severity
     retention = (
         projections_df["player_id"]
         .map(severity_by_id)
@@ -375,7 +387,7 @@ def run_projections(
 
     if not projections_df.empty:
         unavailable = set(
-            all_players.loc[all_players["status"].isin(["i", "u", "s"]), "id"].astype(int)
+            all_players.loc[all_players["status"].isin(UNAVAILABLE_STATUSES), "id"].astype(int)
         )
         if unavailable:
             mask = projections_df["player_id"].isin(unavailable)
