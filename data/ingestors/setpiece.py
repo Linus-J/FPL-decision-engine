@@ -603,6 +603,32 @@ def retirement_roles(previously_published: set[int], now_listed: set[int]) -> li
     ]
 
 
+# A complete feed names a first-choice penalty taker at nearly every club. Below
+# this, the feed is treated as broken, not as a league with no penalty takers.
+MIN_FIRST_CHOICE_PENALTY_TAKERS = 15
+
+
+def feed_problem(elements: list[Mapping], roles: list[dict]) -> str | None:
+    """Why this bootstrap cannot be trusted to be COMPLETE, or None if it can.
+
+    ``retirement_roles`` reads absence from the feed as "holds no duty". That
+    holds only for a complete feed (audit 2026-12-04, item 8). If FPL renamed
+    or emptied a field, every order would read as None, every previously
+    published taker would be retired, and the run would log it at INFO."""
+    if not elements:
+        return "the bootstrap has no players"
+    missing = [f for f, _ in _FPL_ORDER_FIELDS if not any(f in el for el in elements)]
+    if missing:
+        return f"field(s) {missing} are absent from every player (renamed?)"
+    takers = sum(1 for r in roles if r["is_penalty_taker"])
+    if takers < MIN_FIRST_CHOICE_PENALTY_TAKERS:
+        return (
+            f"only {takers} first-choice penalty takers are listed, against "
+            f"{MIN_FIRST_CHOICE_PENALTY_TAKERS}+ in a complete feed"
+        )
+    return None
+
+
 def ingest_fpl_setpiece_roles(bootstrap: Mapping, season: str) -> tuple[int, int]:
     """Load FPL's published set-piece orders. Returns ``(written, retired)``.
 
@@ -619,9 +645,21 @@ def ingest_fpl_setpiece_roles(bootstrap: Mapping, season: str) -> tuple[int, int
     finally:
         db.close()
 
-    roles = roles_from_fpl_elements(bootstrap.get("elements", []), code_to_player_id)
+    elements = bootstrap.get("elements", [])
+    roles = roles_from_fpl_elements(elements, code_to_player_id)
     listed = {r["player_id"] for r in roles}
-    retirements = retirement_roles(players_with_published_roles(season), listed)
+    problem = feed_problem(elements, roles)
+    if problem:
+        # Roles that ARE listed are still written; nobody is retired on the
+        # strength of a feed that may simply have lost the field.
+        logger.warning(
+            "FPL set-piece feed looks incomplete (%s) -- retiring nobody this "
+            "run; existing orders are kept until a complete feed says otherwise",
+            problem,
+        )
+        retirements: list[dict] = []
+    else:
+        retirements = retirement_roles(players_with_published_roles(season), listed)
 
     written = write_setpiece_roles(season, roles + retirements)
     # Append every state FPL published, retirements included, so the duty a

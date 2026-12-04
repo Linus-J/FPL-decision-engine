@@ -458,3 +458,38 @@ def test_retirement_actually_clears_the_row(session):
     assert players_with_published_roles("2026-27") == set()
     row = session.query(PlayerSetPieceRole).one()
     assert row.penalty_order is None and row.penalty_xg_per_game == 0.0
+
+
+# --- a broken feed retires nobody (audit 2026-12-04, item 8) ----------------
+
+
+def _el(code, pen=None, fk=None, corner=None):
+    return {"code": code, "penalties_order": pen, "direct_freekicks_order": fk,
+            "corners_and_indirect_freekicks_order": corner}
+
+
+def _complete_feed():
+    return [_el(i, pen=1) for i in range(20)] + [_el(100 + i) for i in range(5)]
+
+
+def test_a_complete_feed_has_no_problem():
+    from data.ingestors.setpiece import feed_problem, roles_from_fpl_elements
+
+    elements = _complete_feed()
+    roles = roles_from_fpl_elements(elements, {i: i for i in range(20)})
+    assert feed_problem(elements, roles) is None
+
+
+def test_a_renamed_field_is_a_problem():
+    from data.ingestors.setpiece import feed_problem
+
+    elements = [{"code": i, "penalty_taking_order": 1} for i in range(20)]
+    assert "absent" in feed_problem(elements, [])
+
+
+def test_an_emptied_field_is_a_problem():
+    from data.ingestors.setpiece import feed_problem, roles_from_fpl_elements
+
+    elements = [_el(i) for i in range(20)]
+    roles = roles_from_fpl_elements(elements, {i: i for i in range(20)})
+    assert "only 0 first-choice" in feed_problem(elements, roles)
