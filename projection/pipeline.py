@@ -512,6 +512,14 @@ def get_latest_projections(gw: int | None = None, horizon: int = 1) -> pd.DataFr
     Defaults to 1 so the callers that genuinely want a single gameweek
     (site export, the dashboard squad page) are unchanged; the decision
     engine and DGW coverage pass a real horizon.
+
+    Each gameweek is read from the NEWEST BATCH that projected it, not the
+    newest row per player (audit 2026-12-04). A player with no fixture gets
+    no row, so when a fixture was postponed after an earlier run had
+    projected it, the old per-player read fell back to that run's row and
+    projected him to play in a blank. Departed players, dropped from new
+    batches, kept their last projection the same way. ``persist_projections``
+    stamps one ``created_at`` per batch, so a batch is exactly its timestamp.
     """
     db = get_session()
     try:
@@ -520,6 +528,12 @@ def get_latest_projections(gw: int | None = None, horizon: int = 1) -> pd.DataFr
         last_gw = target_gw + max(1, horizon) - 1
 
         query = text("""
+            WITH latest AS (
+                SELECT gameweek, MAX(created_at) AS created_at
+                FROM player_projections
+                WHERE gameweek >= :gw AND gameweek <= :last_gw
+                GROUP BY gameweek
+            )
             SELECT
                 pp.player_id,
                 pp.gameweek,
@@ -537,12 +551,8 @@ def get_latest_projections(gw: int | None = None, horizon: int = 1) -> pd.DataFr
                 p.status,
                 p.selected_by_percent
             FROM player_projections pp
+            JOIN latest l ON l.gameweek = pp.gameweek AND l.created_at = pp.created_at
             JOIN players p ON p.id = pp.player_id
-            WHERE pp.gameweek >= :gw AND pp.gameweek <= :last_gw
-              AND pp.created_at = (
-                  SELECT MAX(created_at) FROM player_projections
-                  WHERE player_id = pp.player_id AND gameweek = pp.gameweek
-              )
             ORDER BY pp.gameweek, pp.xpts DESC
         """)
         df = pd.read_sql(query, db.bind, params={"gw": target_gw, "last_gw": last_gw})
