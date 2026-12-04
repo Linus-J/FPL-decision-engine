@@ -25,6 +25,13 @@ def session(tmp_path, monkeypatch):
     Base.metadata.create_all(bind=engine)
     Local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(fpl_api, "get_session", lambda: Local())
+    # run_full_ingest archives its raw inputs; without this every run of these
+    # tests left a three-player "bootstrap" in the real archive/ directory.
+    real_archive = fpl_api.write_input_archive
+    monkeypatch.setattr(
+        fpl_api, "write_input_archive",
+        lambda *a, **kw: real_archive(*a, **{**kw, "root": tmp_path / "archive"}),
+    )
     s = Local()
     yield s
     s.close()
