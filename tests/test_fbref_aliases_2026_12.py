@@ -53,3 +53,17 @@ def test_nothing_unmatched_is_silent(caplog):
     with caplog.at_level(logging.WARNING):
         log_unmatched("FBref 2026-27", Counter())
     assert caplog.text == ""
+
+
+def test_a_renamed_fbref_column_is_reported():
+    """A column FBref renames is otherwise written as 0 on every new row."""
+    from data.ingestors.fbref import FBREF_SUMMARY_MAP, missing_columns
+
+    present = [c for c in FBREF_SUMMARY_MAP.values() if c != "Performance Int"]
+    assert missing_columns(present, FBREF_SUMMARY_MAP) == ["Performance Int"]
+
+
+def test_columns_known_to_be_absent_are_not_news():
+    from data.ingestors.fbref import FBREF_KEEPER_MAP, missing_columns
+
+    assert missing_columns(["Shot Stopping Saves"], FBREF_KEEPER_MAP) == []

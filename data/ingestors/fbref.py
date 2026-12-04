@@ -165,6 +165,25 @@ def map_summary_row(raw: Mapping) -> dict:
     }
 
 
+# Mapped, but absent from FBref's free match tables when checked against the
+# cached pages on 2026-12-04, so they are not news when missing. ``dribbles``
+# is filled by WhoScored instead; ``penalties_saved`` is 0 on every row of
+# every season -- nothing supplies it, a known gap in the BPS input.
+_KNOWN_ABSENT_COLUMNS = frozenset({"Take-Ons Succ", "Penalty Kicks PKsv"})
+
+
+def missing_columns(columns, mapping: Mapping[str, str], extra: tuple[str, ...] = ()) -> list[str]:
+    """Expected FBref columns absent from a table, sorted.
+
+    ``map_summary_row`` omits any metric whose column it cannot find, and the
+    upsert only updates the columns a row carries. So if FBref renames a
+    column, existing rows keep their old values and every NEW gameweek gets
+    the ORM default of 0 for that metric, with nothing logged (audit
+    2026-12-04). This is the check that makes a rename visible."""
+    present = set(columns)
+    return sorted({*mapping.values(), *extra} - present - _KNOWN_ABSENT_COLUMNS)
+
+
 def map_keeper_row(raw: Mapping) -> dict:
     """FBref match-keeper row (flattened dict) → PlayerMatchEvents field dict."""
     out: dict[str, int] = {}
@@ -508,6 +527,19 @@ def ingest_fbref_season(  # pragma: no cover - live network + browser only
     _validate_schedule_season(schedule, season)
     summary = _flatten_columns(fbref.read_player_match_stats(stat_type="summary"))
     keepers = _flatten_columns(fbref.read_player_match_stats(stat_type="keepers"))
+    for table, frame, mapping, extra in (
+        ("summary", summary, FBREF_SUMMARY_MAP,
+         (_SUMMARY_SHOTS, _SUMMARY_SOT, _SUMMARY_PK, _SUMMARY_PKATT)),
+        ("keepers", keepers, FBREF_KEEPER_MAP, ()),
+    ):
+        gone = missing_columns(frame.columns, mapping, extra)
+        if gone and len(frame):
+            logger.error(
+                "FBref %s table is missing expected column(s) %s -- renamed "
+                "upstream? New rows will carry 0 for those metrics; update "
+                "the column maps in data/ingestors/fbref.py",
+                table, gone,
+            )
 
     # game_id -> FPL gameweek, by kickoff (see schedule_gameweeks).
     gw_of = _schedule_gameweeks(schedule, season)
