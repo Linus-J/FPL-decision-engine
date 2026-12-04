@@ -64,3 +64,14 @@ def test_in_squad_flag_set_for_given_ids(session):
     row2 = df[df["player_id"] == 2].iloc[0]
     assert bool(row1["in_squad"]) is True
     assert bool(row2["in_squad"]) is False
+
+
+def test_departed_players_are_left_out_unless_in_the_squad(session):
+    """357 departed players swamped the page (audit 2026-12-04), each with a
+    badge from a team id FPL has since given to another club."""
+    _team(session)
+    _player(session, 1, 1, status="u", news="Has joined Willem II on loan")
+    _player(session, 2, 1, status="u", news="Left the club")
+    _player(session, 3, 1, status="i", news="Knee injury")
+    df = get_injury_news(session, squad_ids=[1])
+    assert sorted(df["player_id"].tolist()) == [1, 3]
