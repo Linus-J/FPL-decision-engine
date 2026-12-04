@@ -32,6 +32,7 @@ from optimiser.squad import (
 )
 from optimiser.transfers import evaluate_transfers, roll_forward_free_transfers
 from projection import assemble, cold_start
+from projection.minutes_model import UNAVAILABLE_STATUSES
 from projection.minutes_model import train as train_minutes
 from projection.rescore import load_bonus_2627_map, rescore_actuals, rescore_coverage_relevant
 
@@ -245,7 +246,7 @@ def _build_gw_projections(
     # is the same belt-and-suspenders double-check the old code had.
     unavailable = {
         int(pid) for pid, status in zip(players["id"], players.get("status", []))
-        if status in ("i", "u", "s")
+        if status in UNAVAILABLE_STATUSES
     }
     if unavailable:
         mask = proj["player_id"].isin(unavailable)
@@ -516,7 +517,7 @@ def run_backtest(
             )
             unavailable = {
                 int(pid) for pid, status in zip(players["id"], players.get("status", []))
-                if status in ("i", "u", "s")
+                if status in UNAVAILABLE_STATUSES
             }
             if unavailable:
                 mask = projections["player_id"].isin(unavailable)

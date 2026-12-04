@@ -67,3 +67,36 @@ def test_squad_build_bench_is_ordered_by_xpts_not_position():
     assert _bench_xpts_in_order(solution.squad) == [
         ("GKP", 4.0), ("MID", 3.2), ("FWD", 2.0), ("DEF", 1.5),
     ]
+
+
+def test_multi_week_bench_ranks_on_the_week_being_locked_in():
+    """Autosubs happen in week 0, so a sub who is better over the horizon but
+    worse this week must still sit behind this week's better option."""
+    players, proj = _frames()
+    # Next two weeks: the bench DEF (id 7) explodes, the bench MID (id 12) fades.
+    later = []
+    for gw in (GW + 1, GW + 2):
+        week = proj.assign(gameweek=gw)
+        week.loc[week["player_id"] == 7, "xpts"] = 9.0
+        week.loc[week["player_id"] == 12, "xpts"] = 0.5
+        later.append(week)
+    horizon_proj = pd.concat([proj, *later], ignore_index=True)
+
+    solution = optimise_squad(horizon_proj, players, budget=100.0, horizon=3)
+    bench = solution.squad[~solution.squad["is_starting"]].sort_values("bench_order")
+    outfield = [int(pid) for pid in bench["id"] if pid not in (1, 2)]
+    # The pool is exactly 15 players, so both are in the squad, and in week 0
+    # neither beats a 6.0 starter, so both are on the bench.
+    assert {7, 12} <= set(outfield)
+    assert outfield.index(12) < outfield.index(7)
+
+
+def test_bench_ties_break_by_id():
+    from optimiser.squad import _bench_order
+
+    squad = pd.DataFrame({
+        "id": [5, 3, 9, 1], "position": ["MID", "DEF", "FWD", "GKP"],
+        "is_starting": [False] * 4,
+    })
+    order = _bench_order(squad, pd.Series([2.0, 2.0, 2.0, 1.0]))
+    assert dict(zip(squad["id"], order, strict=True)) == {1: 0, 3: 1, 5: 2, 9: 3}

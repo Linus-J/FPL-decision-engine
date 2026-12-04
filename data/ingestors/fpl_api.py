@@ -875,7 +875,7 @@ async def run_full_ingest(season: str = "2026-27") -> Path | None:
     await asyncio.gather(*tasks)
 
     # AFTER the histories: the fallback reads the FPL xG they just stored.
-    # Fills only finished gameweeks Understat has no xG for (it was down from
+    # Fills every gameweek (in-progress too) Understat has no xG for (it was down from
     # ~2026-10-31); Understat overwrites the rows when it comes back.
     # Best-effort -- a failure here degrades the attacking signal, it does not
     # invalidate the ingest.

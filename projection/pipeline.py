@@ -129,7 +129,8 @@ def _apply_injury_severity_discount(
         # 75%) went 2.95 -> 0.96 xPts for GW14-18. Unavailable statuses are
         # zeroed separately. That leaves status 'a' with injury news.
         status = players.set_index("id")["status"]
-        severity = severity.where(status.reindex(severity.index).eq("a"), 0)
+        # NULL status counts as available, as it does everywhere else.
+        severity = severity.where(status.reindex(severity.index).fillna("a").eq("a"), 0)
     severity_by_id = severity
     retention = (
         projections_df["player_id"]

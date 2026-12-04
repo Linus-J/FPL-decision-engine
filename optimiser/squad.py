@@ -442,9 +442,10 @@ def _bench_order(squad: pd.DataFrame, xpts: pd.Series) -> pd.Series:
     The reserve keeper takes slot 0 (FPL only subs him for the starting
     keeper), then the outfield bench by ``xpts`` descending. Position plays
     no part: a 3.2 xPts midfielder comes on before a 1.5 xPts defender. The
-    squad ILP's strictly decreasing slot weights price the bench in exactly
-    this order (tests/test_bench_slots.py), so the reported order now matches
-    what was solved. Before 2026-12-04 this sorted by position first.
+    squad ILP's strictly decreasing slot weights favour a value-ordered bench
+    (tests/test_bench_slots.py), but it ranks on its own risk-adjusted, decayed
+    coefficients, so this raw-xPts order can occasionally differ from the
+    slots it solved. Before 2026-12-04 this sorted by position first.
     """
     bench = squad[~squad["is_starting"]].assign(_xpts=xpts, _gk=squad["position"] != "GKP")
     bench = bench.sort_values(["_gk", "_xpts", "id"], ascending=[True, False, True])

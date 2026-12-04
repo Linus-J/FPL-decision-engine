@@ -449,7 +449,7 @@ def load_fixture_odds(season: str | None = None) -> pd.DataFrame:
                 CASE WHEN s.was_home
                      THEN COALESCE(o.away_cs_prob, l.away_cs_prob, 0.2)
                      ELSE COALESCE(o.home_cs_prob, l.home_cs_prob, 0.2) END AS opp_cs_prob,
-                COALESCE(NULLIF(o.over25_prob, 0), l.over25_prob, 0.5) AS over25_prob
+                COALESCE(NULLIF(o.over25_prob, 0), NULLIF(l.over25_prob, 0), 0.5) AS over25_prob
             FROM player_gw_stats s
             LEFT JOIN gameweeks g ON g.id = s.gameweek AND g.season = s.season
             LEFT JOIN {historical_odds} o
