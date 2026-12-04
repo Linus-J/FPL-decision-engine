@@ -17,9 +17,17 @@ on this season's overlap before they are written.
 
 Rules, all deliberate:
 
-* Only FINISHED gameweeks with no Understat xG at all are filled. A gameweek
-  any Understat row covers is left alone, so this never competes with the
-  real source.
+* Every gameweek with PLAYED FPL rows and no Understat xG at all is filled --
+  including one still in progress. A gameweek any Understat row covers is
+  left alone, so this never competes with the real source. Only players
+  whose match has been played (``minutes > 0``) get a row, so nothing is
+  invented for a match not yet kicked off.
+
+  This was "finished gameweeks only" until 2026-12-04. FPL flips
+  ``finished`` well after the last match and the bot runs before it does,
+  so the newest gameweek always read as zero xG at decision time: GW13 had
+  134 players with shots and no row with xg > 0 when GW14 was decided. A
+  later run re-fills the gameweek as more of its matches are played.
 * Rows are written with ``source = 'fpl_fallback'``. The Understat writer
   stamps ``source = 'understat'`` and overwrites them when it comes back.
 * Fallback rows never feed the scale or npxg fits -- the fit would otherwise
@@ -127,20 +135,14 @@ def build_fallback_rows(
 _REAL_ROW = "x.xg > 0 AND (x.source IS NULL OR x.source != :fb)"
 
 
-def _covered_and_finished(db, season: str) -> tuple[set[int], list[int]]:
-    params = {"s": season, "fb": FALLBACK_SOURCE}
-    covered = {
+def _covered(db, season: str) -> set[int]:
+    """Gameweeks Understat has delivered real xG for."""
+    return {
         r[0] for r in db.execute(text(
             f"SELECT DISTINCT x.gameweek FROM player_xg_stats x "
             f"WHERE x.season = :s AND {_REAL_ROW}"
-        ), params)
+        ), {"s": season, "fb": FALLBACK_SOURCE})
     }
-    finished = [
-        r[0] for r in db.execute(text(
-            "SELECT id FROM gameweeks WHERE season = :s AND finished = 1 ORDER BY id"
-        ), {"s": season})
-    ]
-    return covered, finished
 
 
 def _fpl_by_player_gw(db, season: str) -> dict[tuple[int, int], tuple[float, float]]:
@@ -155,10 +157,16 @@ def _fpl_by_player_gw(db, season: str) -> dict[tuple[int, int], tuple[float, flo
 
 
 def fill_xg_from_fpl(season: str) -> FallbackReport:
-    """Fill every finished, Understat-less gameweek of ``season`` from FPL xG."""
+    """Fill every Understat-less gameweek of ``season`` that has played FPL
+    rows -- finished or still in progress -- from FPL xG."""
     db = get_session()
     try:
-        covered, finished = _covered_and_finished(db, season)
+        covered = _covered(db, season)
+        finished = [
+            r[0] for r in db.execute(text(
+                "SELECT id FROM gameweeks WHERE season = :s AND finished = 1 ORDER BY id"
+            ), {"s": season})
+        ]
         fpl = _fpl_by_player_gw(db, season)
         real = db.execute(text(
             "SELECT x.player_id, x.gameweek, x.xg, x.xa, x.npxg "
@@ -176,10 +184,10 @@ def fill_xg_from_fpl(season: str) -> FallbackReport:
     scales = fit_scales(pairs)
     ratios = npxg_ratios([(r[0], float(r[2]), float(r[4])) for r in real_in_covered])
 
-    gaps = [gw for gw in finished if gw not in covered]
     fpl_gws = {gw for (_p, gw) in fpl}
-    fill_gws = [gw for gw in gaps if gw in fpl_gws]
-    skipped = [gw for gw in gaps if gw not in fpl_gws]
+    fill_gws = sorted(gw for gw in fpl_gws if gw not in covered)
+    # Finished gameweeks with neither source: the attacking signal is zero there.
+    skipped = [gw for gw in finished if gw not in covered and gw not in fpl_gws]
     if not fill_gws:
         if skipped:
             logger.warning(

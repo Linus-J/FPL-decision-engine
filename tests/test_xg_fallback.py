@@ -123,11 +123,14 @@ def _seed():
                 player_id=pid, gameweek=gw, season=_SEASON, minutes=90,
                 opponent_team_id=2, expected_goals=xg, expected_assists=xa,
             ))
-        # Understat covered GW1 only; GW2 has FBref's shots-only zero rows.
+        # Understat covered GW1 only; GW2 and the in-progress GW3 have FBref's
+        # shots-only zero rows. 9102's GW3 match has not been played: no FPL
+        # stats row, no FBref row.
         for pid, gw, xg, xa, npxg, shots, src in [
             (9101, 1, 6.6, 4.5, 3.96, 20, "understat"),
             (9102, 1, 4.4, 1.5, 4.4, 10, None),   # legacy row, pre-source column
             (9101, 2, 0.0, 0.0, 0.0, 3, None),
+            (9101, 3, 0.0, 0.0, 0.0, 2, None),
         ]:
             db.execute(text(
                 "INSERT INTO player_xg_stats (player_id, gameweek, season, xg, xa, "
@@ -154,11 +157,13 @@ def _xg_rows():
         db.close()
 
 
-def test_fill_writes_only_uncovered_finished_gameweeks():
+def test_fill_writes_every_uncovered_gameweek_with_played_fpl_rows():
     _seed()
     report = fill_xg_from_fpl(_SEASON)
 
-    assert report.gameweeks == [2]  # GW1 covered by Understat, GW3 not finished
+    # GW1 covered by Understat. GW3 is in progress (finished = 0) and is filled
+    # anyway -- see test_an_in_progress_gameweek_is_filled_for_players_who_played.
+    assert report.gameweeks == [2, 3]
     assert report.scales.xg == pytest.approx(1.1)   # 11.0 / 10.0
     assert report.scales.xa == pytest.approx(1.5)   # 6.0 / 4.0
     rows = _xg_rows()
@@ -171,13 +176,29 @@ def test_fill_writes_only_uncovered_finished_gameweeks():
     assert rows[(9101, 2)].shots == 3
     assert rows[(9101, 2)].source == FALLBACK_SOURCE
     assert rows[(9102, 2)].xg == pytest.approx(0.55)
-    assert (9101, 3) not in rows
 
 
 def test_fill_is_idempotent_and_does_not_fit_on_its_own_output():
     _seed()
     first = fill_xg_from_fpl(_SEASON)
     second = fill_xg_from_fpl(_SEASON)
-    assert second.gameweeks == first.gameweeks == [2]
+    assert second.gameweeks == first.gameweeks == [2, 3]
     assert second.scales == first.scales
     assert _xg_rows()[(9101, 2)].xg == pytest.approx(0.88)
+
+
+def test_an_in_progress_gameweek_is_filled_for_players_who_played():
+    """Audit 2026-12-04. FPL flips ``finished`` well after the last match, and
+    the bot runs before it does, so gating on ``finished`` meant the newest
+    gameweek ALWAYS read as zero xG at decision time: GW13 had 134 players
+    with shots and not one row with xg > 0 when the GW14 decision was made.
+    FPL publishes a player's xG as soon as his own match is played."""
+    _seed()
+    fill_xg_from_fpl(_SEASON)
+    rows = _xg_rows()
+
+    assert rows[(9101, 3)].xg == pytest.approx(0.99)  # 0.9 x 1.1
+    assert rows[(9101, 3)].source == FALLBACK_SOURCE
+    assert rows[(9101, 3)].shots == 2
+    # Not played yet: nothing invented.
+    assert (9102, 3) not in rows
