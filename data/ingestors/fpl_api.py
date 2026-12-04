@@ -517,15 +517,15 @@ def upsert_fixtures(raw_fixtures: list, season: str = "2026-27") -> None:
             )
             db.execute(stmt)
 
-        for gw_id, count in gw_fixture_counts.items():
-            if count > 10:
-                db.query(Gameweek).filter(
-                    Gameweek.id == gw_id, Gameweek.season == season
-                ).update({"is_dgw": True})
-            elif count < 10:
-                db.query(Gameweek).filter(
-                    Gameweek.id == gw_id, Gameweek.season == season
-                ).update({"is_bgw": True})
+        # Both flags are SET from this sync's counts, every gameweek, every
+        # time (audit 2026-12-04). They used to be only ever switched on, so a
+        # gameweek that stopped being a double or a blank after a reschedule
+        # kept the flag for good, and one emptied of every fixture -- absent
+        # from the counts -- was never marked blank at all.
+        for gameweek in db.query(Gameweek).filter(Gameweek.season == season).all():
+            count = gw_fixture_counts.get(gameweek.id, 0)
+            gameweek.is_dgw = count > 10
+            gameweek.is_bgw = count < 10
 
         db.commit()
         logger.info("Upserted %d fixtures", len(raw_fixtures))
