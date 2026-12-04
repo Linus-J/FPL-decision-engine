@@ -154,7 +154,9 @@ def main() -> None:
         logging.getLogger().warning("Odds ingest skipped: %s", exc)
 
     try:
-        asyncio.run(run_understat_ingest([args.season]))
+        # Roles only (audit 2026-12-04): its averaged xG rows would fill
+        # gameweeks a player did not play. See ingest_understat_season.
+        asyncio.run(run_understat_ingest([args.season], xg_rows=False))
     except Exception as exc:
         logging.getLogger().warning("Understat ingest skipped: %s", exc)
 

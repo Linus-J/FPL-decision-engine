@@ -113,7 +113,19 @@ async def _fetch_season_players(
     return data.get("players", [])
 
 
-async def ingest_understat_season(understat_season: str, db_season: str) -> None:
+async def ingest_understat_season(
+    understat_season: str, db_season: str, *, xg_rows: bool = True,
+) -> None:
+    """Season totals from Understat: set-piece/key-pass roles, and (when
+    ``xg_rows``) season-AVERAGE xG rows for gameweeks 1..games/2.
+
+    ``xg_rows=False`` is what the live weekly decision uses (audit
+    2026-12-04). Those averaged rows are not per-match data: written with
+    on_conflict_do_nothing into any gameweek that had no row yet, they put a
+    season-average xG into gameweeks the player did not play, with no source
+    to tell them apart. The live season's xG comes from the per-match
+    Understat scrape and the FPL fallback; the averages remain only for
+    backfilling a season that has nothing better."""
     name_map = _build_fpl_name_map()
     inserted_xg = 0
     skipped = 0
@@ -160,7 +172,7 @@ async def ingest_understat_season(understat_season: str, db_season: str) -> None
             shots_per_gw = shots / games
             kp_per_gw = key_passes / games
 
-            for gw in range(1, avg_gw + 1):
+            for gw in range(1, avg_gw + 1 if xg_rows else 1):
                 stmt = (
                     insert(PlayerXGStats)
                     .values(
@@ -203,7 +215,9 @@ async def ingest_understat_season(understat_season: str, db_season: str) -> None
     )
 
 
-async def run_understat_ingest(seasons: list[str] | None = None) -> None:
+async def run_understat_ingest(
+    seasons: list[str] | None = None, *, xg_rows: bool = True,
+) -> None:
     targets = seasons or list(SEASON_MAP.keys())
     for db_season in targets:
         understat_year = SEASON_MAP.get(db_season)
@@ -211,7 +225,7 @@ async def run_understat_ingest(seasons: list[str] | None = None) -> None:
             logger.warning("No understat mapping for season %s", db_season)
             continue
         logger.info("Ingesting Understat xG for %s (understat year: %s)", db_season, understat_year)
-        await ingest_understat_season(understat_year, db_season)
+        await ingest_understat_season(understat_year, db_season, xg_rows=xg_rows)
 
 
 if __name__ == "__main__":
