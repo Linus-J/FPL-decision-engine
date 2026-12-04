@@ -43,6 +43,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+import warnings
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -53,6 +54,15 @@ from data.db import get_session
 from data.models import Player, PlayerMatchEvents, PlayerXGStats
 
 logger = logging.getLogger(__name__)
+
+# soccerdata's match-report parser calls lxml's ``tree.find("//table...")``,
+# which emits this FutureWarning twice per match (775 lines on the 2026-12-04
+# run). The behaviour it warns about is the one soccerdata relies on, nothing
+# here can act on it, and the flood made the step's warning count useless as
+# a signal. Only this message is silenced.
+warnings.filterwarnings(
+    "ignore", message=r"This search incorrectly ignores the root element", category=FutureWarning,
+)
 
 FBREF_LEAGUE = "ENG-Premier League"
 
