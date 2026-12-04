@@ -38,7 +38,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from data.db import get_session
-from data.ingestors.fbref import _build_name_map, _match_player, log_unmatched
+from data.ingestors.fbref import _build_name_map, _match_player, load_deadlines, log_unmatched
 from scripts.backfill_odds import assign_gameweek
 
 logger = logging.getLogger(__name__)
@@ -213,18 +213,6 @@ def sum_by_gameweek(
     return totals, unmatched
 
 
-def _load_deadlines(season: str) -> dict[int, datetime]:
-    from data.models import Gameweek
-    db = get_session()
-    try:
-        rows = db.query(Gameweek.id, Gameweek.deadline_time).filter(
-            Gameweek.season == season
-        ).all()
-        return {gw: dl for gw, dl in rows if dl is not None}
-    finally:
-        db.close()
-
-
 def _write_defensive_counts(season: str, totals: dict[tuple[int, int], dict[str, int]]) -> int:
     """UPDATE existing player_match_events rows (written by fbref.py) with the
     richer WhoScored counts. Never INSERTs — a player/gameweek with no
@@ -242,7 +230,32 @@ def _write_defensive_counts(season: str, totals: dict[tuple[int, int], dict[str,
     db = get_session()
     written = 0
     try:
+        # A player with two matches in one gameweek has two rows here, and the
+        # totals are per (player, gameweek): writing them into both would
+        # double every defensive action, and bonus is recomputed per match
+        # (audit 2026-12-04). There is no per-row kickoff to split them on, so
+        # those rows keep FBref's own counts, and the skip is reported.
+        multi = {
+            (int(r[0]), int(r[1])) for r in db.execute(
+                text(
+                    "SELECT player_id, gameweek FROM player_match_events "
+                    "WHERE season = :season AND gameweek IS NOT NULL "
+                    "GROUP BY player_id, gameweek HAVING COUNT(*) > 1"
+                ),
+                {"season": season},
+            ).fetchall()
+        }
+        skipped = [key for key in totals if key in multi]
+        if skipped:
+            logger.warning(
+                "WhoScored %s: %d player-gameweek(s) have more than one match "
+                "(double gameweeks) and were left with FBref's counts, not "
+                "patched -- per-match WhoScored counts cannot be placed on them",
+                season, len(skipped),
+            )
         for (pid, gw), counts in totals.items():
+            if (pid, gw) in multi:
+                continue
             result = db.execute(
                 text("""
                     UPDATE player_match_events
@@ -401,7 +414,7 @@ def ingest_whoscored_season(  # pragma: no cover - live network + browser only
     events = ws.read_events(match_id=played, output_fmt="events")
     agg = aggregate_match_events(events)
 
-    deadlines = _load_deadlines(season)
+    deadlines = load_deadlines(season)
     name_map = _build_name_map()
     totals, unmatched = sum_by_gameweek(agg, kickoff_of, deadlines, name_map)
 

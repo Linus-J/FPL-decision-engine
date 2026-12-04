@@ -46,6 +46,7 @@ import unicodedata
 import warnings
 from collections import Counter
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy.dialects.sqlite import insert
@@ -508,8 +509,8 @@ def ingest_fbref_season(  # pragma: no cover - live network + browser only
     summary = _flatten_columns(fbref.read_player_match_stats(stat_type="summary"))
     keepers = _flatten_columns(fbref.read_player_match_stats(stat_type="keepers"))
 
-    # game_id -> gameweek from the schedule (FBref 'week'/'round' column).
-    gw_of = _schedule_gameweeks(schedule)
+    # game_id -> FPL gameweek, by kickoff (see schedule_gameweeks).
+    gw_of = _schedule_gameweeks(schedule, season)
     name_map = _build_name_map()
 
     keeper_by_key = _index_keeper_rows(keepers)
@@ -758,16 +759,74 @@ def _validate_schedule_season(schedule, season: str) -> None:  # pragma: no cove
         )
 
 
-def _schedule_gameweeks(schedule) -> dict[str, int | None]:  # pragma: no cover
+def _kickoff_utc(date, time) -> datetime | None:
+    """FBref's date plus its venue-local "HH:MM" as naive UTC, or None.
+
+    FPL deadlines are stored as naive UTC, and a Premier League kickoff is
+    quoted in UK time, so BST matches would otherwise sit an hour late."""
+    import pandas as pd
+
+    if date is None or not isinstance(time, str) or not re.match(r"^\d{1,2}:\d{2}", time):
+        return None
+    try:
+        if pd.isna(date):
+            return None
+        local = pd.Timestamp(f"{pd.Timestamp(date).date()} {time.strip()[:5]}")
+        utc = local.tz_localize(
+            "Europe/London", ambiguous=False, nonexistent="shift_forward",
+        ).tz_convert("UTC")
+    except (ValueError, TypeError):
+        return None
+    return utc.tz_localize(None).to_pydatetime()
+
+
+def schedule_gameweeks(
+    records: list[Mapping], deadlines: Mapping[int, datetime],
+) -> dict[str, int | None]:
+    """game_id -> FPL gameweek, from each match's KICKOFF against FPL's
+    deadlines; FBref's own round only when there is no kickoff to place.
+
+    FBref files a rescheduled match under its ORIGINAL round (audit
+    2026-12-04; 227 mis-assigned rows in 2025-26). FPL scores it in the
+    gameweek it is actually played, which is where everything downstream --
+    WhoScored's patch, which places by kickoff, bonus recompute, and the
+    weekly coverage check against FPL's fixture count -- expects it."""
+    from scripts.backfill_odds import assign_gameweek
+
     out: dict[str, int | None] = {}
-    week_col = next((c for c in ("week", "round", "Wk") if c in schedule.columns), None)
-    for game_id, row in zip(schedule["game_id"], schedule.to_dict("records"), strict=False):
-        wk = row.get(week_col) if week_col else None
-        try:
-            out[game_id] = int(wk) if wk is not None else None
-        except (TypeError, ValueError):
-            out[game_id] = None
+    for row in records:
+        game_id = row.get("game_id")
+        if game_id is None:
+            continue
+        kickoff = _kickoff_utc(row.get("date"), row.get("time")) if deadlines else None
+        gw = assign_gameweek(kickoff, dict(deadlines)) if kickoff is not None else None
+        if gw is None:
+            wk = row.get("week", row.get("round", row.get("Wk")))
+            try:
+                gw = int(wk) if wk is not None else None
+            except (TypeError, ValueError):
+                gw = None
+        out[game_id] = gw
     return out
+
+
+def load_deadlines(season: str) -> dict[int, datetime]:
+    """FPL gameweek -> deadline (naive UTC) for ``season``."""
+    from data.models import Gameweek
+
+    db = get_session()
+    try:
+        rows = db.query(Gameweek.id, Gameweek.deadline_time).filter(
+            Gameweek.season == season
+        ).all()
+        return {gw: dl for gw, dl in rows if dl is not None}
+    finally:
+        db.close()
+
+
+def _schedule_gameweeks(schedule, season: str) -> dict[str, int | None]:  # pragma: no cover
+    records = schedule.reset_index().to_dict("records")
+    return schedule_gameweeks(records, load_deadlines(season))
 
 
 def _index_keeper_rows(keepers) -> dict[tuple, dict]:  # pragma: no cover
@@ -893,7 +952,7 @@ def ingest_fbref_xg_season(  # pragma: no cover - live network + browser (cache-
     schedule = fbref.read_schedule()
     _validate_schedule_season(schedule, season)
     summary = _flatten_columns(fbref.read_player_match_stats(stat_type="summary"))
-    gw_of = _schedule_gameweeks(schedule)
+    gw_of = _schedule_gameweeks(schedule, season)
     name_map = _build_name_map()
 
     per_match: list[tuple[int, int, dict]] = []
