@@ -362,7 +362,42 @@ _KNOWN_ALIASES: dict[str, str] = {
     # the stored record before being added here.
     "woltemate": "woltemade",
     "devenney": "devenny",
+    # 2026-12-04 audit: FBref spellings that left regular starters with no
+    # match events (so no DefCon or recomputed bonus) for the whole season.
+    # Each checked against the club FBref lists him at in its match reports.
+    "andy robertson": "andrew robertson",
+    "vitaliy mykolenko": "vitalii mykolenko",
+    "oliver mcburnie": "oli mcburnie",
+    "kostas tzolakis": "konstantinos tzolakis",
+    "bachir belloumi": "mohamed belloumi",
+    "joshua acheampong": "josh acheampong",
+    "emi buendia": "emiliano buendia stati",
+    "estevao willian": "estevao almeida de oliveira goncalves",
+    "emanuel emegha": "emmanuel emegha",
+    # FBref's Newcastle "Nicolas Gonzalez" is the ex-City Nico Gonzalez; the
+    # Argentine of the same name has never been a PL player.
+    "nicolas gonzalez": "nico gonzalez iglesias",
+    # Single token, so only an alias can reach it; one Chema in the league.
+    "chema": "jose maria andres baixauli",
 }
+
+
+def log_unmatched(source: str, names: Counter) -> None:
+    """Name every external player that resolved to nobody, at WARNING.
+
+    Audit 2026-12-04: only a COUNT was logged, at INFO, so eleven regular
+    starters -- Robertson, Mykolenko, McBurnie among them -- had no match
+    events all season and nothing ever said who. A new spelling now shows up
+    by name in the next run's log."""
+    if not names:
+        return
+    shown = ", ".join(f"{n} ({c})" for n, c in names.most_common(15))
+    more = f" and {len(names) - 15} more" if len(names) > 15 else ""
+    logger.warning(
+        "%s: %d player name(s) matched no stored player -- their rows were "
+        "dropped. Add a verified alias to fbref._KNOWN_ALIASES: %s%s",
+        source, len(names), shown, more,
+    )
 
 
 def _match_player(name: str, name_map: dict[str, int]) -> int | None:
@@ -750,12 +785,12 @@ def _assemble_rows(  # pragma: no cover - exercised by the live path
     name_map: dict[str, int],
 ) -> tuple[list[dict], int]:
     rows: list[dict] = []
-    unmatched = 0
+    unmatched: Counter = Counter()
     for rec in summary.reset_index().to_dict("records"):
         name = str(rec.get("player", ""))
         player_id = _match_player(name, name_map)
         if not player_id:
-            unmatched += 1
+            unmatched[name] += 1
             continue
         game_id = rec.get("game_id")
         values = {
@@ -771,7 +806,8 @@ def _assemble_rows(  # pragma: no cover - exercised by the live path
         if keeper:
             values.update(map_keeper_row(keeper))
         rows.append(values)
-    return rows, unmatched
+    log_unmatched(f"FBref {season}", unmatched)
+    return rows, sum(unmatched.values())
 
 
 # Key columns -- never part of the update payload below.

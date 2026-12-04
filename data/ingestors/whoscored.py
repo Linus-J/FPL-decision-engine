@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -37,7 +38,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from data.db import get_session
-from data.ingestors.fbref import _build_name_map, _match_player
+from data.ingestors.fbref import _build_name_map, _match_player, log_unmatched
 from scripts.backfill_odds import assign_gameweek
 
 logger = logging.getLogger(__name__)
@@ -193,10 +194,14 @@ def sum_by_gameweek(
     (no DB/network — deadlines/name_map are pre-fetched by the caller)."""
     totals: dict[tuple[int, int], dict[str, int]] = {}
     unmatched = 0
+    unmatched_names: Counter = Counter()
     for _, row in agg.iterrows():
-        pid = _match_player(str(row.get("player", "")), name_map)
+        name = str(row.get("player", ""))
+        pid = _match_player(name, name_map)
         kickoff = kickoff_of.get(row["game_id"])
         gw = assign_gameweek(kickoff, deadlines) if kickoff is not None else None
+        if not pid:
+            unmatched_names[name] += 1
         if not pid or gw is None:
             unmatched += 1
             continue
@@ -204,6 +209,7 @@ def sum_by_gameweek(
         bucket = totals.setdefault(key, dict.fromkeys(UPDATE_FIELDS, 0))
         for field in UPDATE_FIELDS:
             bucket[field] += int(row.get(field, 0))
+    log_unmatched("WhoScored", unmatched_names)
     return totals, unmatched
 
 
