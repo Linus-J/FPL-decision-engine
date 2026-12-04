@@ -436,6 +436,22 @@ def generate_squad_pool(
     return pool
 
 
+def _bench_order(squad: pd.DataFrame, xpts: pd.Series) -> pd.Series:
+    """Autosub priority for ``squad``: 0..3 for the bench, -1 for starters.
+
+    The reserve keeper takes slot 0 (FPL only subs him for the starting
+    keeper), then the outfield bench by ``xpts`` descending. Position plays
+    no part: a 3.2 xPts midfielder comes on before a 1.5 xPts defender. The
+    squad ILP's strictly decreasing slot weights price the bench in exactly
+    this order (tests/test_bench_slots.py), so the reported order now matches
+    what was solved. Before 2026-12-04 this sorted by position first.
+    """
+    bench = squad[~squad["is_starting"]].assign(_xpts=xpts, _gk=squad["position"] != "GKP")
+    bench = bench.sort_values(["_gk", "_xpts", "id"], ascending=[True, False, True])
+    order = {pid: i for i, pid in enumerate(bench["id"])}
+    return squad["id"].map(order).fillna(-1).astype(int)
+
+
 def optimise_squad_joint(
     projections: pd.DataFrame,
     players: pd.DataFrame,
@@ -824,16 +840,15 @@ def optimise_squad(
         squad_df["is_captain"] = squad_df["id"] == captain_id
         squad_df["is_vice_captain"] = squad_df["id"] == vice_id
 
-        bench = squad_df[~squad_df["is_starting"]].copy()
-        bench = bench.sort_values(
-            ["position", "xpts_total"],
-            key=lambda s: (
-                s.map({"GKP": 0, "DEF": 1, "MID": 2, "FWD": 3}) if s.name == "position" else -s
-            ),
-            ascending=[True, True],
+        # Autosub priority is about the gameweek being locked in, so it ranks on
+        # week 0's xPts, not the horizon total.
+        week0 = (
+            projections[projections["gameweek"] == horizon_gws[0]] if horizon_gws else projections
         )
-        bench_order = {pid: i for i, pid in enumerate(bench["id"])}
-        squad_df["bench_order"] = squad_df["id"].map(bench_order).fillna(-1).astype(int)
+        week0_xpts = week0.groupby("player_id")["xpts"].sum()
+        squad_df["bench_order"] = _bench_order(
+            squad_df, squad_df["id"].map(week0_xpts).fillna(0.0)
+        )
 
         starting_xi = squad_df[squad_df["is_starting"]].copy()
 
@@ -1048,16 +1063,7 @@ def optimise_starting_xi(
     squad_out["is_captain"] = squad_out["id"] == captain_id
     squad_out["is_vice_captain"] = squad_out["id"] == vice_id
 
-    bench = squad_out[~squad_out["is_starting"]].copy()
-    bench = bench.sort_values(
-        ["position", "xpts"],
-        key=lambda s: (
-            s.map({"GKP": 0, "DEF": 1, "MID": 2, "FWD": 3}) if s.name == "position" else -s
-        ),
-        ascending=[True, True],
-    )
-    bench_order = {pid: i for i, pid in enumerate(bench["id"])}
-    squad_out["bench_order"] = squad_out["id"].map(bench_order).fillna(-1).astype(int)
+    squad_out["bench_order"] = _bench_order(squad_out, squad_out["xpts"])
 
     starting_xi_df = squad_out[squad_out["is_starting"]]
     total_xpts = float(
