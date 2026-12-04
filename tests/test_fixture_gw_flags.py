@@ -32,8 +32,11 @@ def db(tmp_path, monkeypatch):
 
 
 def _fixtures(per_gw: dict[int, int]) -> list[dict]:
+    """``per_gw`` for the gameweeks under test; the rest of a 38-week season
+    is filled with ordinary 10-fixture weeks so the feed reads as complete."""
     out, fid = [], 0
-    for gw, n in per_gw.items():
+    full = {gw: 10 for gw in range(4, 39)} | per_gw
+    for gw, n in full.items():
         for k in range(n):
             fid += 1
             home, away = k % 20 + 1, (k + 10) % 20 + 1
@@ -59,5 +62,24 @@ def test_flags_are_reset_when_the_fixture_list_changes(db):
 
 
 def test_a_gameweek_with_no_fixtures_is_blank(db):
-    fpl_api.upsert_fixtures(_fixtures({1: 10, 2: 10}), "2026-27")
+    fpl_api.upsert_fixtures(_fixtures({1: 10, 2: 10, 3: 0}), "2026-27")
     assert _flags(db)[3] == (False, True)
+
+
+def test_a_double_and_a_blank_in_one_ten_fixture_week_are_both_flagged(db):
+    """Review L3: counting fixtures saw 10 and flagged neither."""
+    feed = _fixtures({1: 10, 2: 10, 3: 10})
+    gw1 = [f for f in feed if f["event"] == 1]
+    gw1[0]["team_a"] = gw1[1]["team_h"]  # team 2 plays twice; team 11 not at all
+    fpl_api.upsert_fixtures(feed, "2026-27")
+    assert _flags(db)[1] == (True, True)
+
+
+def test_an_empty_or_truncated_feed_leaves_the_flags_alone(db, caplog):
+    """Review M2: an empty /fixtures/ response marked every gameweek blank."""
+    fpl_api.upsert_fixtures(_fixtures({1: 12, 2: 10, 3: 10}), "2026-27")
+    before = _flags(db)
+    fpl_api.upsert_fixtures([], "2026-27")
+    fpl_api.upsert_fixtures(_fixtures({1: 10})[:40], "2026-27")
+    assert _flags(db) == before
+    assert "incomplete" in caplog.text

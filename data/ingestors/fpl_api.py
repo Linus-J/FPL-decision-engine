@@ -472,6 +472,11 @@ def write_player_snapshots(
         db.close()
 
 
+# Below this many fixtures assigned to a gameweek, a fixtures feed is treated
+# as incomplete. A season has 380; postponements leave a few unassigned.
+MIN_SEASON_FIXTURES = 300
+
+
 def upsert_fixtures(raw_fixtures: list, season: str = "2026-27") -> None:
     db = get_session()
     try:
@@ -522,10 +527,31 @@ def upsert_fixtures(raw_fixtures: list, season: str = "2026-27") -> None:
         # gameweek that stopped being a double or a blank after a reschedule
         # kept the flag for good, and one emptied of every fixture -- absent
         # from the counts -- was never marked blank at all.
-        for gameweek in db.query(Gameweek).filter(Gameweek.season == season).all():
-            count = gw_fixture_counts.get(gameweek.id, 0)
-            gameweek.is_dgw = count > 10
-            gameweek.is_bgw = count < 10
+        #
+        # Per TEAM, not per gameweek (review 2026-12-04, L3): a gameweek with
+        # one double and one blank still has exactly 10 fixtures. A gameweek
+        # is a double if any team plays twice, a blank if any team does not
+        # play. And only from a complete feed (M2): an empty or truncated
+        # /fixtures/ response would otherwise mark every gameweek blank, and
+        # is_bgw feeds Free Hit eligibility and a model feature.
+        assigned = sum(gw_fixture_counts.values())
+        if assigned < MIN_SEASON_FIXTURES:
+            logger.error(
+                "Fixtures feed assigns only %d fixtures to gameweeks (a season "
+                "has 380) -- treated as incomplete; double/blank flags left as "
+                "they were", assigned,
+            )
+        else:
+            teams_by_gw: dict[int, list[int]] = {}
+            for f in raw_fixtures:
+                if f.get("event"):
+                    teams_by_gw.setdefault(f["event"], []).extend([f["team_h"], f["team_a"]])
+            all_teams = {t for f in raw_fixtures for t in (f["team_h"], f["team_a"])}
+            for gameweek in db.query(Gameweek).filter(Gameweek.season == season).all():
+                playing = teams_by_gw.get(gameweek.id, [])
+                per_team = {t: playing.count(t) for t in all_teams}
+                gameweek.is_dgw = any(n > 1 for n in per_team.values())
+                gameweek.is_bgw = any(n == 0 for n in per_team.values())
 
         db.commit()
         logger.info("Upserted %d fixtures", len(raw_fixtures))
