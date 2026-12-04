@@ -13,6 +13,7 @@ from dashboard.data.simulations import (
     get_calibration,
     get_leaderboard,
     get_real_squad_cumulative_actual,
+    get_real_squad_on_cohort_basis,
 )
 from data.db import get_session
 
@@ -32,10 +33,20 @@ db = get_session()
 try:
     leaderboard = get_leaderboard(db, season=SEASON)
     real_actual = get_real_squad_cumulative_actual(db, SEASON, settings.fpl_team_id)
+    real_on_cohort, cohort_gws = get_real_squad_on_cohort_basis(
+        db, SEASON, settings.fpl_team_id,
+    )
 finally:
     db.close()
 
-st.metric("Your real squad — cumulative actual points", round(real_actual, 1))
+left, right = st.columns(2)
+left.metric("Your real squad — FPL total, finished gameweeks", round(real_actual, 1))
+if real_on_cohort is not None:
+    right.metric(
+        f"Your real squad — over the {cohort_gws} gameweeks the personas are scored on",
+        round(real_on_cohort, 1),
+        help="The figure to compare with the leaderboard below: same gameweeks.",
+    )
 
 if leaderboard.empty:
     st.info(

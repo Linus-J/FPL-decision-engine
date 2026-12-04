@@ -57,15 +57,9 @@ def get_real_squad_cumulative_actual(
     decision is re-run, and pre-season it was re-run several times.
     """
     if season and entry_id:
-        total = db.execute(
-            text(
-                "SELECT SUM(points - COALESCE(transfers_cost, 0)), COUNT(*) "
-                "FROM entry_gameweek WHERE season = :s AND entry_id = :e"
-            ),
-            {"s": season, "e": entry_id},
-        ).fetchone()
-        if total and total[1]:
-            return float(total[0] or 0.0)
+        total = _entry_points(db, season, entry_id)
+        if total is not None:
+            return total
     rows = db.execute(
         text(
             "SELECT gameweek, actual_outcome, created_at FROM decision_log "
@@ -77,3 +71,51 @@ def get_real_squad_cumulative_actual(
         return 0.0
     latest_per_gw = {int(gw): float(outcome) for gw, outcome, _ in rows}
     return float(sum(latest_per_gw.values()))
+
+
+def _entry_points(
+    db: Session, season: str, entry_id: int, gameweeks: list[int] | None = None,
+) -> float | None:
+    """FPL's net points for the entry over finished gameweeks (optionally only
+    ``gameweeks``); None when FPL's history has none of them. The gameweek in
+    progress is excluded: its points are provisional and still move."""
+    gw_filter = ""
+    params: dict = {"s": season, "e": entry_id}
+    if gameweeks is not None:
+        if not gameweeks:
+            return None
+        gw_filter = f" AND e.gameweek IN ({','.join(str(int(g)) for g in gameweeks)})"
+    total = db.execute(
+        text(
+            "SELECT SUM(e.points - COALESCE(e.transfers_cost, 0)), COUNT(*) "
+            "FROM entry_gameweek e JOIN gameweeks g ON g.season = e.season AND g.id = e.gameweek "
+            f"WHERE e.season = :s AND e.entry_id = :e AND g.finished = 1{gw_filter}"
+        ),
+        params,
+    ).fetchone()
+    if not total or not total[1]:
+        return None
+    return float(total[0] or 0.0)
+
+
+def get_real_squad_on_cohort_basis(
+    db: Session, season: str, entry_id: int | None,
+) -> tuple[float | None, int]:
+    """The real entry's FPL points over exactly the gameweeks the persona
+    cohort has been scored on, and how many that is -- the number that can
+    sit next to the leaderboard. The FPL total covers gameweeks the personas
+    never logged (GW12) and so is not comparable to it."""
+    gws = [
+        int(r[0]) for r in db.execute(
+            text(
+                "SELECT DISTINCT d.gameweek FROM sim_decision_log d "
+                "JOIN sim_managers m ON m.id = d.sim_manager_id "
+                "WHERE m.season = :s AND d.decision_type = 'lineup' "
+                "AND d.actual_outcome IS NOT NULL"
+            ),
+            {"s": season},
+        ).fetchall()
+    ]
+    if not entry_id:
+        return None, len(gws)
+    return _entry_points(db, season, entry_id, gws), len(gws)

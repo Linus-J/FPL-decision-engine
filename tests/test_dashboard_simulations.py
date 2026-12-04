@@ -138,9 +138,14 @@ def test_real_squad_total_comes_from_fpl_when_the_entry_is_known(session):
     640 shown against a real 697 (audit 2026-12-04)."""
     from datetime import datetime
 
-    from data.models import EntryGameweek
+    from data.models import EntryGameweek, Gameweek
 
     session.add_all([
+        *[Gameweek(id=gw, season="2026-27", name=f"GW{gw}",
+                   deadline_time=datetime(2026, 9, 1), finished=gw != 13) for gw in (4, 12, 13)],
+        # In progress: provisional points, left out.
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=13, transfers_made=0,
+                      transfers_cost=0, points=78, synced_at=datetime(2026, 12, 4)),
         DecisionLog(gameweek=4, decision_type="lineup", details="{}", actual_outcome=69),
         EntryGameweek(season="2026-27", entry_id=7, gameweek=4, transfers_made=3,
                       transfers_cost=8, points=77, synced_at=datetime(2026, 12, 4)),
@@ -151,3 +156,28 @@ def test_real_squad_total_comes_from_fpl_when_the_entry_is_known(session):
     assert get_real_squad_cumulative_actual(session, "2026-27", 7) == 69.0 + 57.0
     # No entry history for that entry: the decision log, as before.
     assert get_real_squad_cumulative_actual(session, "2026-27", 8) == 69.0
+
+
+def test_the_cohort_basis_total_covers_only_the_gameweeks_personas_were_scored_on(session):
+    from datetime import datetime
+
+    from dashboard.data.simulations import get_real_squad_on_cohort_basis
+    from data.models import EntryGameweek, Gameweek, SimDecisionLog, SimManager
+
+    now = datetime(2026, 12, 4)
+    session.add(SimManager(
+        id=1, season="2026-27", label="baseline", risk_level=0.0,
+        max_ownership_differential=0.5, chip_aggressiveness=1.0, swept_axis=None,
+    ))
+    session.add_all([
+        *[Gameweek(id=gw, season="2026-27", name=f"GW{gw}", deadline_time=now, finished=True)
+          for gw in (11, 12)],
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=11, transfers_made=0,
+                      transfers_cost=0, points=54, synced_at=now),
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=12, transfers_made=0,
+                      transfers_cost=0, points=57, synced_at=now),
+        SimDecisionLog(sim_manager_id=1, gameweek=11, decision_type="lineup",
+                       details="{}", projected_gain=0.0, actual_outcome=50),
+    ])
+    session.commit()
+    assert get_real_squad_on_cohort_basis(session, "2026-27", 7) == (54.0, 1)

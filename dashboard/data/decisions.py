@@ -182,7 +182,8 @@ def get_projected_vs_actual(
       row for the gameweek, the scorer's rule), minus its hits.
     - ``actual``: FPL's own record for the entry -- gameweek points minus
       transfer cost -- so a gameweek the bot did not log (GW12) still has
-      one. Falls back to the backfilled ``actual_outcome``.
+      one, once FPL marks it finished. Falls back to the backfilled
+      ``actual_outcome``.
     - ``chip``: what FPL says was played. A Triple Captain or Bench Boost
       week's actual includes points the projection does not, so those
       weeks are flagged rather than compared.
@@ -204,10 +205,13 @@ def get_projected_vs_actual(
             "chip": None,
         }
     if entry_id:
+        # Finished gameweeks only: FPL's row for the gameweek in progress
+        # holds provisional points that still move (review of 2026-12-04).
         for gw, points, cost in db.execute(
             text(
-                "SELECT gameweek, points, transfers_cost FROM entry_gameweek "
-                "WHERE season = :s AND entry_id = :e"
+                "SELECT e.gameweek, e.points, e.transfers_cost FROM entry_gameweek e "
+                "JOIN gameweeks g ON g.season = e.season AND g.id = e.gameweek "
+                "WHERE e.season = :s AND e.entry_id = :e AND g.finished = 1"
             ),
             {"s": season, "e": entry_id},
         ).fetchall():

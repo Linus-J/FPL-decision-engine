@@ -185,7 +185,7 @@ def test_projected_vs_actual_is_one_row_per_gameweek_on_one_basis(session):
     from datetime import datetime
 
     from dashboard.data.decisions import get_projected_vs_actual
-    from data.models import ChipUsage, EntryGameweek
+    from data.models import ChipUsage, EntryGameweek, Gameweek
 
     # GW4 decided twice; only the later row stands. It took two hits.
     _log(session, 4, "lineup", {"hits_taken": 0}, projected_gain=50.0)
@@ -202,6 +202,11 @@ def test_projected_vs_actual_is_one_row_per_gameweek_on_one_basis(session):
                       transfers_cost=4, points=117, synced_at=now),
         ChipUsage(season="2026-27", entry_id=7, chip="3xc", gameweek=2,
                   played_at=now, synced_at=now),
+        # GW13: in progress, so FPL's 78 is provisional and is not plotted.
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=13, transfers_made=0,
+                      transfers_cost=0, points=78, synced_at=now),
+        *[Gameweek(id=gw, season="2026-27", name=f"GW{gw}", deadline_time=now,
+                   finished=gw != 13) for gw in (2, 4, 12, 13)],
     ])
     session.commit()
 
