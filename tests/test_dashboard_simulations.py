@@ -131,3 +131,23 @@ def test_real_squad_cumulative_actual(session):
     ])
     session.commit()
     assert get_real_squad_cumulative_actual(session) == 100.0
+
+
+def test_real_squad_total_comes_from_fpl_when_the_entry_is_known(session):
+    """Summing the decision log left out GW12, which the bot never logged:
+    640 shown against a real 697 (audit 2026-12-04)."""
+    from datetime import datetime
+
+    from data.models import EntryGameweek
+
+    session.add_all([
+        DecisionLog(gameweek=4, decision_type="lineup", details="{}", actual_outcome=69),
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=4, transfers_made=3,
+                      transfers_cost=8, points=77, synced_at=datetime(2026, 12, 4)),
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=12, transfers_made=0,
+                      transfers_cost=0, points=57, synced_at=datetime(2026, 12, 4)),
+    ])
+    session.commit()
+    assert get_real_squad_cumulative_actual(session, "2026-27", 7) == 69.0 + 57.0
+    # No entry history for that entry: the decision log, as before.
+    assert get_real_squad_cumulative_actual(session, "2026-27", 8) == 69.0

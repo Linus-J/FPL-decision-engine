@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pandas as pd
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -153,3 +154,61 @@ def test_transfer_plan_survives_players_missing_from_the_table(session):
     plan = get_latest_transfer_plan(session)
     assert plan["transfers_in"][0]["web_name"] == "ghost"
     assert plan["transfers_in"][0]["position"] == ""
+
+
+# --- audit 2026-12-04: Chip Plan and the projected-vs-actual chart ----------
+
+
+def test_chip_plan_reads_the_newest_gameweeks_verdict_not_the_last_chip_row(session):
+    """A chip row exists only when a chip is recommended, so GW7's wildcard
+    was shown as the next chip every week after it."""
+    _log(session, 7, "chip", {"chip": "wildcard", "reason": "rebuild"}, projected_gain=12.0)
+    _log(session, 14, "lineup", {
+        "chip_considered": None, "chip_reason": "No chip threshold met",
+        "chip_expected_gain": 0.0,
+    })
+    plan = get_latest_chip_plan(session)
+    assert plan == {"gameweek": 14, "chip": None, "reason": "No chip threshold met",
+                    "expected_gain": 0.0}
+
+
+def test_transfer_plan_is_scoped_to_the_newest_gameweek(session):
+    _log(session, 13, "transfers", {
+        "transfers_in": [{"player_id": 1, "web_name": "A", "cost": 5.0}],
+        "transfers_out": [{"player_id": 2, "web_name": "B", "cost": 5.5}],
+    })
+    _log(session, 14, "lineup", {"chip_reason": "none"})
+    assert get_latest_transfer_plan(session) is None
+
+
+def test_projected_vs_actual_is_one_row_per_gameweek_on_one_basis(session):
+    from datetime import datetime
+
+    from dashboard.data.decisions import get_projected_vs_actual
+    from data.models import ChipUsage, EntryGameweek
+
+    # GW4 decided twice; only the later row stands. It took two hits.
+    _log(session, 4, "lineup", {"hits_taken": 0}, projected_gain=50.0)
+    _log(session, 4, "lineup", {"hits_taken": 2}, projected_gain=70.0, actual_outcome=69.0)
+    _log(session, 2, "lineup", {"hits_taken": 0}, projected_gain=60.0)
+    now = datetime(2026, 12, 4)
+    session.add_all([
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=4, transfers_made=3,
+                      transfers_cost=8, points=77, synced_at=now),
+        # GW12: FPL scored it, the bot logged nothing.
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=12, transfers_made=0,
+                      transfers_cost=0, points=57, synced_at=now),
+        EntryGameweek(season="2026-27", entry_id=7, gameweek=2, transfers_made=1,
+                      transfers_cost=4, points=117, synced_at=now),
+        ChipUsage(season="2026-27", entry_id=7, chip="3xc", gameweek=2,
+                  played_at=now, synced_at=now),
+    ])
+    session.commit()
+
+    df = get_projected_vs_actual(session, "2026-27", entry_id=7, hit_cost=4.0)
+    assert df["gameweek"].tolist() == [2, 4, 12]
+    rows = df.set_index("gameweek")
+    assert rows.loc[4, "projected"] == 62.0  # 70 minus two 4-point hits
+    assert rows.loc[4, "actual"] == 69.0     # 77 minus 8, FPL's own net
+    assert rows.loc[12, "actual"] == 57.0 and pd.isna(rows.loc[12, "projected"])
+    assert rows.loc[2, "chip"] == "3xc"

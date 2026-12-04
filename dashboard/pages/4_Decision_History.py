@@ -3,11 +3,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from dashboard.data.decisions import get_decision_history
+from config.settings import settings
+from config.strategy import TRANSFERS
+from dashboard.data.decisions import get_decision_history, get_projected_vs_actual
 from data.db import get_session
+
+SEASON = "2026-27"
 
 st.set_page_config(page_title="Decision History — FPL Bot", page_icon="⚽", layout="wide")
 st.title("Decision History")
@@ -15,6 +20,9 @@ st.title("Decision History")
 db = get_session()
 try:
     history = get_decision_history(db)
+    per_gw = get_projected_vs_actual(
+        db, SEASON, settings.fpl_team_id, abs(TRANSFERS.hit_cost_points),
+    )
 finally:
     db.close()
 
@@ -22,18 +30,39 @@ if history.empty:
     st.info("No decisions logged yet.")
     st.stop()
 
-lineup_rows = history[history["decision_type"] == "lineup"].sort_values("gameweek")
-if not lineup_rows.empty:
-    st.subheader("Projected vs actual (starting XI, by gameweek)")
-    chart_df = lineup_rows[["gameweek", "projected_gain", "actual_outcome"]].rename(
-        columns={"projected_gain": "Projected", "actual_outcome": "Actual"}
-    ).set_index("gameweek")
-    st.line_chart(chart_df)
-    if lineup_rows["actual_outcome"].isna().any():
-        st.caption(
-            "Actual outcomes appear once a gameweek finishes and "
-            "`scripts/backfill_decision_outcomes.py` has run."
-        )
+if not per_gw.empty:
+    st.subheader("Projected vs actual points, by gameweek")
+    st.caption(
+        "One point per gameweek: the decision that stood at the deadline, net of "
+        "hits, against FPL's own score for the entry, net of transfer costs. "
+        "Hollow points are Triple Captain / Bench Boost weeks, whose actual "
+        "includes chip points the projection leaves out."
+    )
+    long = per_gw.melt(
+        id_vars=["gameweek", "chip"], value_vars=["projected", "actual"],
+        var_name="series", value_name="points",
+    ).dropna(subset=["points"])
+    long["series"] = long["series"].map({"projected": "Projected", "actual": "Actual"})
+    long["chip_week"] = long["chip"].isin(["3xc", "bboost"]) & (long["series"] == "Actual")
+    long["chip"] = long["chip"].fillna("")
+    base = alt.Chart(long).encode(
+        x=alt.X("gameweek:O", title="Gameweek"),
+        y=alt.Y("points:Q", title="Points"),
+        color=alt.Color(
+            "series:N", title=None,
+            scale=alt.Scale(domain=["Projected", "Actual"], range=["#8c8c8c", "#1f77b4"]),
+        ),
+        tooltip=["gameweek", "series", alt.Tooltip("points:Q", format=".1f"), "chip"],
+    )
+    chart = base.mark_line() + base.mark_point(size=60).encode(
+        fill=alt.condition("datum.chip_week", alt.value("white"), alt.Color("series:N")),
+    )
+    st.altair_chart(chart, width="stretch")
+    if per_gw["projected"].isna().any():
+        missing = per_gw.loc[per_gw["projected"].isna(), "gameweek"].tolist()
+        st.caption(f"No logged decision for GW {', '.join(map(str, missing))}.")
+    if per_gw["actual"].isna().any():
+        st.caption("Actual points appear once FPL has scored the gameweek.")
 
 st.subheader("Full decision log")
 for gw, group in history.groupby("gameweek", sort=False):

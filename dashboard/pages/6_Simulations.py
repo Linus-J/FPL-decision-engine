@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import pandas as pd
 import streamlit as st
 
+from config.settings import settings
 from dashboard.data.decisions import get_decision_history
 from dashboard.data.simulations import (
     get_axis_effects,
@@ -30,7 +31,7 @@ st.caption(
 db = get_session()
 try:
     leaderboard = get_leaderboard(db, season=SEASON)
-    real_actual = get_real_squad_cumulative_actual(db)
+    real_actual = get_real_squad_cumulative_actual(db, SEASON, settings.fpl_team_id)
 finally:
     db.close()
 
