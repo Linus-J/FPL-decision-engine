@@ -422,3 +422,59 @@ def test_unscoped_sim_scoring_is_refused_rather_than_scoring_one_persona(session
     call would silently collapse ninety personas to one."""
     with pytest.raises(ValueError, match="one persona at a time"):
         backfill_module._backfill_table(session, "2026-27", "sim_decision_log")
+
+
+# --- a missing stats row is a failed fetch, not 0 points (audit 2026-12-04) --
+
+
+def _club_and_fixture(session, gw: int, player_ids: list[int], has_fixture: bool = True) -> None:
+    from data.models import Fixture, Player, Team
+
+    session.add_all([
+        Team(id=1, name="A", short_name="AAA"), Team(id=2, name="B", short_name="BBB"),
+    ])
+    for pid in player_ids:
+        session.add(Player(
+            id=pid, fpl_id=pid, first_name="x", second_name=str(pid), web_name=f"p{pid}",
+            team_id=1, position="MID", now_cost=5.0,
+        ))
+    if has_fixture:
+        session.add(Fixture(id=1, fpl_id=1, season="2026-27", gameweek=gw,
+                            team_h_id=1, team_a_id=2, finished=True))
+    session.commit()
+
+
+def test_a_squad_player_with_a_fixture_and_no_row_defers_scoring(session, caplog):
+    _gw(session, 11, finished=True)
+    _club_and_fixture(session, 11, [1, 2])
+    _stats(session, 1, 11, points=10)
+    _lineup(session, 11, squad_ids=[1, 2], starting_ids=[1, 2], captain_id=1)
+
+    assert backfill_module.backfill("2026-27") == 0
+    assert session.query(DecisionLog).one().actual_outcome is None
+    assert "Deferring" in caplog.text and "[2]" in caplog.text
+
+
+def test_a_blank_for_the_players_club_still_scores(session):
+    _gw(session, 11, finished=True)
+    _club_and_fixture(session, 11, [1, 2], has_fixture=False)
+    _stats(session, 1, 11, points=10)
+    _lineup(session, 11, squad_ids=[1, 2], starting_ids=[1, 2], captain_id=1)
+
+    assert backfill_module.backfill("2026-27") == 1
+    assert session.query(DecisionLog).one().actual_outcome == 20
+
+
+def test_a_departed_player_is_never_owed_a_row(session):
+    """The ingest skips status 'u' (Obi, loaned abroad after GW3), so his rows
+    never arrive; deferring on him would block the gameweek forever."""
+    from data.models import Player
+
+    _gw(session, 11, finished=True)
+    _club_and_fixture(session, 11, [1, 2])
+    session.get(Player, 2).status = "u"
+    session.commit()
+    _stats(session, 1, 11, points=10)
+    _lineup(session, 11, squad_ids=[1, 2], starting_ids=[1, 2], captain_id=1)
+
+    assert backfill_module.backfill("2026-27") == 1

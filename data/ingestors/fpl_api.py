@@ -805,6 +805,25 @@ async def ingest_entry_history(season: str, entry_id: int) -> None:
     upsert_entry_gameweeks(history, season, entry_id)
 
 
+async def _ingest_histories(
+    player_map: dict[int, int], season: str, fixture_sides, *, concurrency: int,
+) -> list[int]:
+    """Fetch and store every player's history; returns the fpl_ids that failed."""
+    semaphore = asyncio.Semaphore(concurrency)
+    failed: list[int] = []
+
+    async def _one(fpl_id: int, db_id: int) -> None:
+        async with semaphore:
+            try:
+                await ingest_player_history(fpl_id, db_id, season, fixture_sides)
+            except Exception as exc:  # noqa: BLE001 -- collected and retried by the caller
+                logger.debug("History fetch failed for player %d: %s", fpl_id, exc)
+                failed.append(fpl_id)
+
+    await asyncio.gather(*(_one(fpl_id, db_id) for fpl_id, db_id in player_map.items()))
+    return failed
+
+
 async def run_full_ingest(season: str = "2026-27") -> Path | None:
     """Refresh the database from FPL. Returns the raw input archive directory
     this run was made from (see ``data/archive.py``)."""
@@ -859,20 +878,25 @@ async def run_full_ingest(season: str = "2026-27") -> Path | None:
     # its own side.
     fixture_sides = _load_fixture_sides(season)
 
-    semaphore = asyncio.Semaphore(5)
-
-    async def _ingest_with_semaphore(fpl_id: int, db_id: int) -> None:
-        async with semaphore:
-            try:
-                await ingest_player_history(fpl_id, db_id, season, fixture_sides)
-            except Exception as exc:
-                logger.warning("Failed to ingest history for player %d: %s", fpl_id, exc)
-
-    tasks = [
-        _ingest_with_semaphore(fpl_id, db_id)
-        for fpl_id, db_id in player_map.items()
-    ]
-    await asyncio.gather(*tasks)
+    failed = await _ingest_histories(player_map, season, fixture_sides, concurrency=5)
+    # One retry, slower (audit 2026-12-04). Each failure used to be logged and
+    # dropped, and a player with no row for a gameweek was scored 0 by the
+    # outcome backfill and never re-scored. Most failures are rate limits or
+    # timeouts, which a second, gentler pass clears.
+    if failed:
+        logger.info("Retrying %d failed player histories", len(failed))
+        failed = await _ingest_histories(
+            {fpl_id: player_map[fpl_id] for fpl_id in failed}, season, fixture_sides,
+            concurrency=2,
+        )
+    if failed:
+        logger.warning(
+            "Player history ingest: %d of %d players still failed after a retry "
+            "(fpl_ids %s%s) -- their latest gameweek rows are missing, and the "
+            "outcome backfill defers any gameweek that needs them",
+            len(failed), len(player_map), sorted(failed)[:10],
+            " ..." if len(failed) > 10 else "",
+        )
 
     # AFTER the histories: the fallback reads the FPL xG they just stored.
     # Fills every gameweek (in-progress too) Understat has no xG for (it was down from
@@ -885,7 +909,7 @@ async def run_full_ingest(season: str = "2026-27") -> Path | None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("xG fallback from FPL failed for %s: %s", season, exc)
 
-    logger.info("Full FPL ingest complete — %d players processed", len(tasks))
+    logger.info("Full FPL ingest complete — %d players processed", len(player_map))
     return archive_path
 
 

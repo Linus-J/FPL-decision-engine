@@ -68,6 +68,41 @@ def _minutes_by_player(db, season: str, gameweek: int) -> dict[int, int]:
     return {r[0]: int(r[1] or 0) for r in rows}
 
 
+def _missing_stats(db, season: str, gameweek: int, squad_ids: list[int],
+                   actual_points: dict[int, int]) -> list[int]:
+    """Squad players whose club played this gameweek but who have no
+    ``player_gw_stats`` row for it.
+
+    Audit 2026-12-04: a per-player history fetch that failed during the
+    ingest left no row, ``_score_squad`` read the gap as 0 points, and the
+    outcome was written once and never revisited (only unscored rows are
+    picked up). FPL's history lists every fixture of a player's club, played
+    or not, so a club fixture with no row is a failed fetch, not a 0. A
+    player whose club had no fixture (a blank) is legitimately rowless and is
+    not reported. Players or clubs the DB cannot place are not reported
+    either: the check only defers when it can show the row is owed.
+
+    Departed players (status 'u') are never owed a row: the ingest skips them
+    (their element-summary is gone), so waiting would defer forever. Obi was
+    loaned abroad after GW3 and sat in the squad, rowless, for GW4-5; his 0
+    is real.
+    """
+    candidates = [pid for pid in squad_ids if pid not in actual_points]
+    if not candidates:
+        return []
+    placeholders = ",".join(f":p{i}" for i in range(len(candidates)))
+    rows = db.execute(
+        text(
+            "SELECT DISTINCT p.id FROM players p JOIN fixtures f "
+            "  ON f.season = :season AND f.gameweek = :gw "
+            " AND (f.team_h_id = p.team_id OR f.team_a_id = p.team_id) "
+            f"WHERE p.id IN ({placeholders}) AND p.status != 'u'"
+        ),
+        {"season": season, "gw": gameweek, **{f"p{i}": pid for i, pid in enumerate(candidates)}},
+    ).fetchall()
+    return sorted(int(r[0]) for r in rows)
+
+
 def _gw_finished(db, season: str, gameweek: int) -> bool:
     """Is this gameweek's data FINAL — not merely played?
 
@@ -172,6 +207,17 @@ def _backfill_table(
             continue
 
         actual_points = _actual_points_by_player(db, season, gameweek)
+        missing = _missing_stats(db, season, gameweek, squad_ids, actual_points)
+        if missing:
+            # Deferred, not scored: a written outcome is never revisited, so
+            # scoring now would fix the gap in place as 0 points for good.
+            logger.warning(
+                "Deferring %s decision %d (GW%d): no stats row for squad "
+                "player(s) %s whose club played -- re-run the FPL ingest, then "
+                "this scores on the next run",
+                table, log_id, gameweek, missing,
+            )
+            continue
         chip = chip_by_gw.get(gameweek)
         # P2.1: positions/bench_order are recorded on the lineup decision as
         # of 2026-08-16 (agent/decision_engine.py::_lineup_shape). Decisions
