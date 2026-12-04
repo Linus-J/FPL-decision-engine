@@ -79,6 +79,12 @@ def aggregate_ownership(picks_by_entry: list[list[dict]]) -> dict[int, dict[str,
     }
 
 
+# Fraction of sampled entries allowed to return no picks before the shortfall
+# is worth a warning. A few private or deleted teams in any top-N sample are
+# normal; a tenth missing is not.
+SHORT_SAMPLE_TOLERANCE = 0.1
+
+
 async def fetch_standings_page(  # pragma: no cover - live network
     session: aiohttp.ClientSession, league_id: int, page: int
 ) -> dict:
@@ -155,6 +161,17 @@ async def ingest_ownership_snapshot(  # pragma: no cover - live network
 
         results = await asyncio.gather(*(_fetch(e) for e in entry_ids))
         picks_by_entry = [p for p in results if p]
+
+    # Each failed entry is logged at DEBUG (one private team is normal), so a
+    # sample cut down by rate limiting shrank with nothing at WARNING
+    # (audit 2026-12-04). Summarised once here instead.
+    missing = len(entry_ids) - len(picks_by_entry)
+    if missing > len(entry_ids) * SHORT_SAMPLE_TOLERANCE:
+        logger.warning(
+            "Ownership GW%d: %d of %d sampled entries returned no picks (rate "
+            "limiting or private teams) -- the EO sample is %d managers, not %d",
+            gw, missing, len(entry_ids), len(picks_by_entry), len(entry_ids),
+        )
 
     if not picks_by_entry:
         logger.warning("No valid picks fetched for GW%d — writing nothing", gw)

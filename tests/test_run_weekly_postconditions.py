@@ -73,3 +73,57 @@ def test_unresolved_scope_reports_as_unverified():
     )
     assert warning is not None
     assert "could not be checked" in warning.lower()
+
+
+# --- played, not finished; coverage, not "> 0" (2026-12-04) -----------------
+#
+# The 2026-12-04 run came the morning after GW13's last match. FPL had not yet
+# flipped GW13 to ``finished`` (that waits for bonus), so every check was
+# scoped to GW12 and passed on last week's rows. And every check asked only
+# whether ANY row was there, so a scrape that stopped after 3 of 10 matches
+# would have passed too.
+
+from scripts.run_weekly import _resolve_live_gameweeks  # noqa: E402
+
+
+def _fixture(gw, done):
+    return {"event": gw, "finished_provisional": done, "finished": False}
+
+
+def test_a_gameweek_counts_once_every_match_is_played_not_once_fpl_finishes_it():
+    events = [
+        {"id": 12, "finished": True}, {"id": 13, "finished": False, "is_current": True},
+        {"id": 14, "finished": False},
+    ]
+    fixtures = (
+        [_fixture(12, True)] * 10 + [_fixture(13, True)] * 10 + [_fixture(14, False)] * 10
+    )
+    assert _resolve_live_gameweeks(events, fixtures) == (13, 10, 13)
+
+
+def test_a_gameweek_still_in_progress_is_not_the_target():
+    events = [{"id": 12, "finished": True}, {"id": 13, "is_current": True}]
+    fixtures = [_fixture(12, True)] * 10 + [_fixture(13, True)] * 6 + [_fixture(13, False)] * 4
+    assert _resolve_live_gameweeks(events, fixtures) == (12, 10, 13)
+
+
+def test_a_postponed_fixture_leaves_its_gameweek():
+    events = [{"id": 13, "is_current": True}]
+    fixtures = [_fixture(13, True)] * 9 + [{"event": None, "finished_provisional": False}]
+    assert _resolve_live_gameweeks(events, fixtures) == (13, 9, 13)
+
+
+def test_a_partial_collection_is_warned():
+    warning = _postcondition_warning("scripts/scrape_fbref.py", "GW13 matches", 3, expected=10)
+    assert warning is not None and "3 of 10" in warning
+
+
+def test_full_coverage_is_silent():
+    assert _postcondition_warning("step", "GW13 matches", 10, expected=10) is None
+
+
+def test_the_empty_warning_does_not_claim_a_clean_exit():
+    """It runs after non-zero exits too; "exited cleanly" then contradicted
+    the exit-code line just above it in the log."""
+    warning = _postcondition_warning("step", "rows", 0)
+    assert "cleanly" not in warning

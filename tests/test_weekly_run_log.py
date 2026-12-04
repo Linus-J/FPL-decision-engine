@@ -81,7 +81,7 @@ def _fake_stream(codes: dict[str, int]):
 @pytest.fixture
 def weekly(monkeypatch, tmp_path):
     log_dir = tmp_path / "weekly"
-    monkeypatch.setattr(run_weekly, "_last_finished_gameweek", lambda season: 13)
+    monkeypatch.setattr(run_weekly, "_live_gameweeks", lambda: (13, 10, None))
     monkeypatch.setattr(run_weekly, "_current_gameweek", lambda: 14)
     monkeypatch.setattr(run_weekly, "_season_has_started", lambda season: True)
     monkeypatch.setattr(run_weekly, "_git_state", lambda: ("abc123", False))

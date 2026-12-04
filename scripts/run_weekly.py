@@ -135,12 +135,18 @@ def _run(
 # land in logs/weekly/history.jsonl and can be compared across weeks.
 
 
-def _postcondition_warning(step_name: str, label: str, count: int | None) -> str | None:
+def _postcondition_warning(
+    step_name: str, label: str, count: int | None, expected: int | None = None,
+) -> str | None:
     """The warning this step's post-condition earns, or None if it is fine.
 
     ``count is None`` means the check itself could not run. That is warned
     rather than passed: a check that silently fails open is the same failure
     class it was written to catch.
+
+    ``expected`` (2026-12-04) turns "count > 0" into a coverage check. A
+    partial outage -- a CAPTCHA after 3 of 10 matches -- leaves a non-zero
+    count and passed every check that only asked whether anything was there.
     """
     if count is None:
         return (
@@ -148,9 +154,16 @@ def _postcondition_warning(step_name: str, label: str, count: int | None) -> str
             f"treat this run's output for that step as unverified"
         )
     if count == 0:
+        # "finished", not "exited cleanly": the same check runs after a
+        # non-zero exit, and the old wording then contradicted the line above.
         return (
-            f"{step_name}: exited cleanly but {label} is EMPTY -- the step "
-            f"reported success having written nothing"
+            f"{step_name}: finished but {label} is EMPTY -- the step "
+            f"left none of the data it is responsible for"
+        )
+    if expected is not None and count < expected:
+        return (
+            f"{step_name}: {label} covers only {count} of {expected} -- "
+            f"a partial collection, the rest of the gameweek is missing"
         )
     return None
 
@@ -185,10 +198,11 @@ def _run_or_warn(
     args: list[str],
     env: dict[str, str] | None = None,
     *,
-    postcondition: tuple[str, str, dict] | None = None,
+    postcondition: tuple | None = None,
 ) -> None:
-    """Run a best-effort step. ``postcondition`` is (label, sql, params) naming
-    the data the step must leave behind."""
+    """Run a best-effort step. ``postcondition`` is (label, sql, params) or
+    (label, sql, params, expected) naming the data the step must leave
+    behind; ``expected`` is the count that means complete."""
     step = _run(record, args, env=env)
     step.name = step_name
     if step.exit_code != 0:
@@ -199,11 +213,12 @@ def _run_or_warn(
         )
     if postcondition is None:
         return
-    label, sql, params = postcondition
+    label, sql, params, *rest = postcondition
+    expected = rest[0] if rest else None
     count = _count_rows(sql, params)
     step.postcondition_label = label
     step.postcondition_count = count
-    warning = _postcondition_warning(step_name, label, count)
+    warning = _postcondition_warning(step_name, label, count, expected)
     if warning:
         logger.warning(warning)
         step.postcondition_warning = warning
@@ -236,38 +251,70 @@ def _season_has_started(season: str) -> bool:
         return True
 
 
-def _last_finished_gameweek(season: str) -> int | None:
-    """The most recent gameweek that has actually been PLAYED, from the live
-    FPL feed -- the gameweek this run's match-event scrapes exist to collect.
+def _live_gameweeks() -> tuple[int | None, int | None, int | None]:
+    """(last PLAYED gameweek, how many fixtures it had, current gameweek),
+    from the live FPL feed -- the gameweek this run's match-event scrapes
+    exist to collect, the game count that means they collected all of it,
+    and the gameweek to sample ownership for.
 
     Deliberately not read from the local DB (2026-09-02). ``gameweeks`` is
     refreshed by ``run_full_ingest``, which happens inside ``run_agent.py``
     LATER in this pipeline, so at scrape time the table still says whatever
-    last week's run left there: on the morning of 2026-09-02 it had GW2 as
-    *next* and unfinished, hours after GW2 had been played and scored. A
-    post-condition scoped on that would have checked the wrong gameweek and
-    passed on last week's rows.
+    last week's run left there. The same staleness had ownership sampled for
+    GW12 on 2026-12-03, a gameweek after its deadline had moved on.
 
-    Returns None when the feed cannot be read, which makes every check that
-    depends on it report "unverified" rather than silently widening.
+    PLAYED, not ``finished`` (2026-12-04). FPL flips ``finished`` only once
+    bonus is confirmed, a day or more after the last match. The 2026-12-04
+    run came the morning after GW13's last match: GW13 was not ``finished``,
+    so every post-condition was scoped to GW12 and passed on the rows last
+    week's run left there. A gameweek counts as played once every fixture in
+    it is ``finished_provisional``.
+
+    Any part that cannot be read is None, which makes the checks that depend
+    on it report "unverified" rather than silently widening.
     """
     try:
         import asyncio
 
-        from data.ingestors.fpl_api import fetch_bootstrap
+        from data.ingestors.fpl_api import fetch_bootstrap, fetch_fixtures
 
         bootstrap = asyncio.run(fetch_bootstrap())
-        finished = [e["id"] for e in bootstrap.get("events", []) if e.get("finished")]
-        return max(finished) if finished else None
+        fixtures = asyncio.run(fetch_fixtures())
     except Exception as exc:  # noqa: BLE001 -- an unreadable feed is reported, not raised
-        logger.warning("Could not determine the last finished gameweek: %s", exc)
-        return None
+        logger.warning("Could not read the live gameweek state: %s", exc)
+        return None, None, None
+    return _resolve_live_gameweeks(bootstrap.get("events", []), fixtures)
+
+
+def _resolve_live_gameweeks(
+    events: list[dict], fixtures: list[dict],
+) -> tuple[int | None, int | None, int | None]:
+    """The pure half of ``_live_gameweeks``. A postponed fixture leaves its
+    gameweek (FPL sets ``event`` to null) and is ignored."""
+    done_by_gw: dict[int, list[bool]] = {}
+    for f in fixtures:
+        if f.get("event") is None:
+            continue
+        done = bool(f.get("finished_provisional") or f.get("finished"))
+        done_by_gw.setdefault(int(f["event"]), []).append(done)
+    played = [gw for gw, done in done_by_gw.items() if all(done)]
+    if played:
+        last_played: int | None = max(played)
+    else:
+        finished = [int(e["id"]) for e in events if e.get("finished")]
+        last_played = max(finished) if finished else None
+    games = len(done_by_gw[last_played]) if last_played in done_by_gw else None
+    current = next((int(e["id"]) for e in events if e.get("is_current")), None)
+    return last_played, games, current
 
 
 def _current_gameweek() -> int | None:
     """The gameweek whose deadline has just passed -- the one to sample a
     fresh ownership snapshot for (see ingest_ownership.py's own caveat:
-    sampling before a GW's deadline gets zero ranked entries)."""
+    sampling before a GW's deadline gets zero ranked entries).
+
+    Read from the local DB, so it is a week stale before run_agent's ingest;
+    only the fallback for when the live feed (``_live_gameweeks``) is down."""
     from projection.pipeline import _get_current_and_next_gw
 
     try:
@@ -358,18 +405,20 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
     """The weekly steps, in order. Every step lands in ``record``."""
     # Post-condition scope. Both are resolved BEFORE any step runs: the
     # gameweek from the live feed (the local DB is a week stale at this point
-    # -- see _last_finished_gameweek), and the wall-clock instant for the two
+    # -- see _live_gameweeks), and the wall-clock instant for the two
     # tables that carry a timestamp but no gameweek.
-    target_gw = _last_finished_gameweek(args.season)
+    target_gw, target_games, live_current_gw = _live_gameweeks()
     record.target_gw = target_gw
-    run_started = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")
+    run_started = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
     if target_gw is None:
         logger.warning(
-            "Could not resolve the last finished gameweek -- every "
+            "Could not resolve the last played gameweek -- every "
             "gameweek-scoped post-condition below will report as unverified"
         )
     else:
-        logger.info("Post-conditions scoped to GW%d (last finished)", target_gw)
+        logger.info(
+            "Post-conditions scoped to GW%d (last played, %s fixtures)", target_gw, target_games,
+        )
 
     match_event_steps = (
         "scripts/scrape_fbref.py", "scripts/scrape_whoscored.py", "scripts/scrape_setpieces.py",
@@ -402,11 +451,14 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
             "scripts/scrape_fbref.py",
             [sys.executable, "scripts/scrape_fbref.py", args.season],
             env=fbref_env,
+            # Games, not rows (2026-12-04): a scrape that stopped after 3
+            # of 10 matches still wrote ~80 rows, and "count > 0" passed it.
             postcondition=(
-                f"{args.season} GW{target_gw} match events",
-                "SELECT COUNT(*) FROM player_match_events "
+                f"{args.season} GW{target_gw} matches with match events",
+                "SELECT COUNT(DISTINCT game_id) FROM player_match_events "
                 "WHERE season = :s AND gameweek = :gw",
                 {"s": args.season, "gw": target_gw},
+                target_games,
             ),
         )
         _run_or_warn(
@@ -418,11 +470,12 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
             # are the ones only this step can fill -- the DefCon/bonus gap it
             # exists to close.
             postcondition=(
-                f"{args.season} GW{target_gw} match events carrying defensive actions",
-                "SELECT COUNT(*) FROM player_match_events "
+                f"{args.season} GW{target_gw} matches carrying defensive actions",
+                "SELECT COUNT(DISTINCT game_id) FROM player_match_events "
                 "WHERE season = :s AND gameweek = :gw "
                 "AND (clearances > 0 OR interceptions > 0 OR recoveries > 0)",
                 {"s": args.season, "gw": target_gw},
+                target_games,
             ),
         )
         # P3.7: penalty/set-piece duty. Shares the browser requirement above,
@@ -477,7 +530,7 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
             ),
         )
 
-    gw = _current_gameweek()
+    gw = live_current_gw or _current_gameweek()
     record.current_gw = gw
     if not gw:
         record.steps.append(
@@ -569,10 +622,16 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
     # consumer read. Drift against the committed baseline is the only signal
     # that catches that class. Warn-only for the same reason as the gate: a
     # blocked week is worse than a week that needs a look.
+    #
+    # --weekly (2026-12-04): the squad, captain and chip counts are this
+    # week's answer and differ from any committed baseline every week, so
+    # comparing them here failed preflight on every run. Only the fields that
+    # should hold across gameweeks are compared; the full diff is for code
+    # changes, run by hand.
     _run_or_warn(
         record,
         "scripts/preflight.py",
-        [sys.executable, "scripts/preflight.py"],
+        [sys.executable, "scripts/preflight.py", "--weekly"],
     )
 
     sim_code = _run(

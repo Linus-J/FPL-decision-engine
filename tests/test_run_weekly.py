@@ -27,7 +27,7 @@ def _isolated_run(monkeypatch, tmp_path):
     the transcript and history go to tmp_path, and the live-feed gameweek
     lookup is stubbed."""
     monkeypatch.setenv("FPL_WEEKLY_LOG_DIR", str(tmp_path / "weekly"))
-    monkeypatch.setattr(run_weekly, "_last_finished_gameweek", lambda season: None)
+    monkeypatch.setattr(run_weekly, "_live_gameweeks", lambda: (None, None, None))
 
 
 def test_fbref_scrape_is_forced_headed_by_default(monkeypatch):
