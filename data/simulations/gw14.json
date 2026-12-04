@@ -2,7 +2,7 @@
   "schema_version": 1,
   "gameweek": 14,
   "label": "GW14 \u2014 5 Dec 2026",
-  "generated_at": "2026-12-03T23:17:54.486044+00:00",
+  "generated_at": "2026-12-04T07:44:33.016081+00:00",
   "squad": [
     {
       "player_id": 5,
@@ -18,8 +18,8 @@
       "xpts": {
         "p10": 1.0,
         "median": 3.0,
-        "mean": 4.42,
-        "p90": 10.0,
+        "mean": 4.493333333333333,
+        "p90": 9.0,
         "approx": false
       }
     },
@@ -31,14 +31,14 @@
       "now_cost": 6.7,
       "is_starting": true,
       "is_captain": false,
-      "is_vice_captain": true,
+      "is_vice_captain": false,
       "bench_order": null,
       "transferred_in": false,
       "xpts": {
-        "p10": 2.0,
-        "median": 7.0,
-        "mean": 6.653333333333333,
-        "p90": 13.0,
+        "p10": 1.0,
+        "median": 5.0,
+        "mean": 5.62,
+        "p90": 12.0,
         "approx": false
       }
     },
@@ -54,9 +54,9 @@
       "bench_order": null,
       "transferred_in": false,
       "xpts": {
-        "p10": 1.0,
-        "median": 3.0,
-        "mean": 3.16,
+        "p10": 0.0,
+        "median": 2.0,
+        "mean": 2.6733333333333333,
         "p90": 6.0,
         "approx": false
       }
@@ -75,8 +75,8 @@
       "xpts": {
         "p10": 1.0,
         "median": 2.0,
-        "mean": 3.453333333333333,
-        "p90": 9.0,
+        "mean": 4.34,
+        "p90": 11.0,
         "approx": false
       }
     },
@@ -92,10 +92,10 @@
       "bench_order": null,
       "transferred_in": false,
       "xpts": {
-        "p10": 1.0,
-        "median": 5.0,
-        "mean": 5.58,
-        "p90": 12.0,
+        "p10": 0.9000000000000004,
+        "median": 2.0,
+        "mean": 5.086666666666667,
+        "p90": 13.0,
         "approx": false
       }
     },
@@ -113,8 +113,8 @@
       "xpts": {
         "p10": 0.0,
         "median": 1.0,
-        "mean": 1.4533333333333334,
-        "p90": 6.0,
+        "mean": 1.6333333333333333,
+        "p90": 5.099999999999994,
         "approx": false
       }
     },
@@ -131,9 +131,9 @@
       "transferred_in": false,
       "xpts": {
         "p10": 1.0,
-        "median": 5.0,
-        "mean": 5.98,
-        "p90": 13.0,
+        "median": 4.0,
+        "mean": 4.64,
+        "p90": 10.0,
         "approx": false
       }
     },
@@ -151,7 +151,7 @@
       "xpts": {
         "p10": 0.0,
         "median": 2.0,
-        "mean": 1.9666666666666666,
+        "mean": 2.1933333333333334,
         "p90": 6.0,
         "approx": false
       }
@@ -170,8 +170,8 @@
       "xpts": {
         "p10": 0.0,
         "median": 1.0,
-        "mean": 2.473333333333333,
-        "p90": 6.099999999999994,
+        "mean": 2.06,
+        "p90": 6.0,
         "approx": false
       }
     },
@@ -188,9 +188,9 @@
       "transferred_in": false,
       "xpts": {
         "p10": 1.0,
-        "median": 3.5,
-        "mean": 5.286666666666667,
-        "p90": 12.0,
+        "median": 3.0,
+        "mean": 4.4,
+        "p90": 9.0,
         "approx": false
       }
     },
@@ -202,13 +202,13 @@
       "now_cost": 15.7,
       "is_starting": true,
       "is_captain": false,
-      "is_vice_captain": false,
+      "is_vice_captain": true,
       "bench_order": null,
       "transferred_in": false,
       "xpts": {
-        "p10": 0.0,
-        "median": 5.0,
-        "mean": 6.213333333333333,
+        "p10": 1.0,
+        "median": 8.0,
+        "mean": 6.8933333333333335,
         "p90": 13.0,
         "approx": false
       }
@@ -220,14 +220,14 @@
       "team_short": "NEW",
       "now_cost": 6.2,
       "is_starting": true,
-      "is_captain": true,
+      "is_captain": false,
       "is_vice_captain": false,
       "bench_order": null,
       "transferred_in": false,
       "xpts": {
         "p10": 1.0,
         "median": 6.0,
-        "mean": 6.753333333333333,
+        "mean": 6.8133333333333335,
         "p90": 15.0,
         "approx": false
       }
@@ -239,14 +239,14 @@
       "team_short": "NFO",
       "now_cost": 7.9,
       "is_starting": true,
-      "is_captain": false,
+      "is_captain": true,
       "is_vice_captain": false,
       "bench_order": null,
       "transferred_in": true,
       "xpts": {
-        "p10": 1.0,
-        "median": 3.5,
-        "mean": 6.506666666666667,
+        "p10": 2.0,
+        "median": 6.0,
+        "mean": 7.066666666666666,
         "p90": 15.0,
         "approx": false
       }
@@ -256,7 +256,7 @@
       "web_name": "Silva",
       "position": "DEF",
       "team_short": "BOU",
-      "now_cost": 5.1,
+      "now_cost": 5.2,
       "is_starting": true,
       "is_captain": false,
       "is_vice_captain": false,
@@ -265,8 +265,8 @@
       "xpts": {
         "p10": 1.0,
         "median": 4.0,
-        "mean": 5.466666666666667,
-        "p90": 10.0,
+        "mean": 4.98,
+        "p90": 9.099999999999994,
         "approx": false
       }
     },
@@ -283,23 +283,36 @@
       "transferred_in": false,
       "xpts": {
         "p10": 0.0,
-        "median": 2.0,
-        "mean": 3.8266666666666667,
-        "p90": 8.0,
+        "median": 3.0,
+        "mean": 4.82,
+        "p90": 12.099999999999994,
         "approx": false
       }
     }
   ],
   "top15": [
     {
-      "player_id": 449,
-      "web_name": "Calvert-Lewin",
-      "position": "FWD",
-      "team_short": "LEE",
+      "player_id": 633,
+      "web_name": "Gibbs-White",
+      "position": "MID",
+      "team_short": "NFO",
       "xpts": {
         "p10": 2.0,
-        "median": 7.5,
-        "mean": 6.96,
+        "median": 6.0,
+        "mean": 7.066666666666666,
+        "p90": 15.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 526,
+      "web_name": "Haaland",
+      "position": "FWD",
+      "team_short": "MCI",
+      "xpts": {
+        "p10": 1.0,
+        "median": 8.0,
+        "mean": 6.8933333333333335,
         "p90": 13.0,
         "approx": false
       }
@@ -312,99 +325,21 @@
       "xpts": {
         "p10": 1.0,
         "median": 6.0,
-        "mean": 6.753333333333333,
+        "mean": 6.8133333333333335,
         "p90": 15.0,
         "approx": false
       }
     },
     {
-      "player_id": 159,
-      "web_name": "Evanilson",
+      "player_id": 449,
+      "web_name": "Calvert-Lewin",
       "position": "FWD",
-      "team_short": "BOU",
-      "xpts": {
-        "p10": 2.0,
-        "median": 7.0,
-        "mean": 6.653333333333333,
-        "p90": 13.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 633,
-      "web_name": "Gibbs-White",
-      "position": "MID",
-      "team_short": "NFO",
-      "xpts": {
-        "p10": 1.0,
-        "median": 3.5,
-        "mean": 6.506666666666667,
-        "p90": 15.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 526,
-      "web_name": "Haaland",
-      "position": "FWD",
-      "team_short": "MCI",
-      "xpts": {
-        "p10": 0.0,
-        "median": 5.0,
-        "mean": 6.213333333333333,
-        "p90": 13.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 451,
-      "web_name": "Justin",
-      "position": "DEF",
       "team_short": "LEE",
       "xpts": {
         "p10": 1.0,
         "median": 6.0,
-        "mean": 6.173333333333333,
-        "p90": 14.099999999999994,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 375,
-      "web_name": "Barry",
-      "position": "FWD",
-      "team_short": "EVE",
-      "xpts": {
-        "p10": 1.0,
-        "median": 7.0,
-        "mean": 6.093333333333334,
+        "mean": 6.66,
         "p90": 13.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 864,
-      "web_name": "Rudoni",
-      "position": "MID",
-      "team_short": "COV",
-      "xpts": {
-        "p10": 1.0,
-        "median": 5.0,
-        "mean": 5.98,
-        "p90": 13.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 146,
-      "web_name": "Tavernier",
-      "position": "MID",
-      "team_short": "BOU",
-      "xpts": {
-        "p10": 1.0,
-        "median": 4.5,
-        "mean": 5.873333333333333,
-        "p90": 14.0,
         "approx": false
       }
     },
@@ -415,48 +350,9 @@
       "team_short": "MUN",
       "xpts": {
         "p10": 0.0,
-        "median": 3.0,
-        "mean": 5.7,
-        "p90": 14.099999999999994,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 295,
-      "web_name": "N.Jackson",
-      "position": "FWD",
-      "team_short": "AVL",
-      "xpts": {
-        "p10": 1.0,
-        "median": 5.0,
-        "mean": 5.58,
-        "p90": 12.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 984,
-      "web_name": "Elvedi",
-      "position": "DEF",
-      "team_short": "LEE",
-      "xpts": {
-        "p10": 1.0,
-        "median": 4.5,
-        "mean": 5.566666666666666,
-        "p90": 11.0,
-        "approx": false
-      }
-    },
-    {
-      "player_id": 949,
-      "web_name": "Silva",
-      "position": "DEF",
-      "team_short": "BOU",
-      "xpts": {
-        "p10": 1.0,
-        "median": 4.0,
-        "mean": 5.466666666666667,
-        "p90": 10.0,
+        "median": 5.5,
+        "mean": 6.666666666666667,
+        "p90": 16.0,
         "approx": false
       }
     },
@@ -468,21 +364,125 @@
       "xpts": {
         "p10": 1.0,
         "median": 4.0,
-        "mean": 5.42,
-        "p90": 10.0,
+        "mean": 5.806666666666667,
+        "p90": 11.0,
         "approx": false
       }
     },
     {
-      "player_id": 473,
-      "web_name": "Wirtz",
+      "player_id": 146,
+      "web_name": "Tavernier",
       "position": "MID",
-      "team_short": "LIV",
+      "team_short": "BOU",
       "xpts": {
         "p10": 1.0,
-        "median": 3.5,
-        "mean": 5.286666666666667,
+        "median": 5.0,
+        "mean": 5.773333333333333,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 159,
+      "web_name": "Evanilson",
+      "position": "FWD",
+      "team_short": "BOU",
+      "xpts": {
+        "p10": 1.0,
+        "median": 5.0,
+        "mean": 5.62,
         "p90": 12.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 375,
+      "web_name": "Barry",
+      "position": "FWD",
+      "team_short": "EVE",
+      "xpts": {
+        "p10": 0.0,
+        "median": 2.0,
+        "mean": 5.486666666666666,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 58,
+      "web_name": "McGinn",
+      "position": "MID",
+      "team_short": "AVL",
+      "xpts": {
+        "p10": 0.0,
+        "median": 3.0,
+        "mean": 5.28,
+        "p90": 14.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 843,
+      "web_name": "Manzambi",
+      "position": "MID",
+      "team_short": "AVL",
+      "xpts": {
+        "p10": 1.0,
+        "median": 4.0,
+        "mean": 5.233333333333333,
+        "p90": 10.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 295,
+      "web_name": "N.Jackson",
+      "position": "FWD",
+      "team_short": "AVL",
+      "xpts": {
+        "p10": 0.9000000000000004,
+        "median": 2.0,
+        "mean": 5.086666666666667,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 984,
+      "web_name": "Elvedi",
+      "position": "DEF",
+      "team_short": "LEE",
+      "xpts": {
+        "p10": 1.0,
+        "median": 4.0,
+        "mean": 5.133333333333334,
+        "p90": 12.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 410,
+      "web_name": "Muniz",
+      "position": "FWD",
+      "team_short": "FUL",
+      "xpts": {
+        "p10": 1.0,
+        "median": 2.0,
+        "mean": 4.986666666666666,
+        "p90": 12.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 932,
+      "web_name": "Muharemovi\u0107",
+      "position": "DEF",
+      "team_short": "LEE",
+      "xpts": {
+        "p10": 1.0,
+        "median": 4.0,
+        "mean": 5.0,
+        "p90": 9.0,
         "approx": false
       }
     }
@@ -498,7 +498,7 @@
         "Rogers"
       ],
       "hits_taken": 0,
-      "net_xpts_gain": 8.301666666666648
+      "net_xpts_gain": 8.831611906300992
     },
     {
       "gameweek": 13,
