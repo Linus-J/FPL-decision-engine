@@ -722,3 +722,48 @@ def test_settle_transfers_treats_an_unknown_purchase_price_as_no_rise():
     bank, prices = _settle_transfers(state, plan, players)
     assert bank == pytest.approx(0.0)
     assert prices == {2: 6.0}
+
+
+def test_a_wildcard_week_does_not_plan_on_a_bank_of_free_transfers_after_it():
+    """Audit 2026-12-04. With ft[0] pinned to 15 in a wildcard week, the
+    roll-forward let ft[1] reach the banking cap of 5. FPL leaves the
+    allowance unchanged across a chip week, so the planner deferred moves to
+    next week believing they would be free when they would in fact cost hits.
+
+    Three owned MIDs score 6 now and 0 next week; three unowned MIDs score 3
+    now and 8 next week. Making a swap now costs about 2 this week (a bench
+    4.0 starts instead); deferring it costs a 4-point hit beyond next week's
+    ONE free transfer. So the right plan makes two swaps now on the wildcard
+    and one next week. Believing it would have 5 free transfers, the planner
+    made none now (verified against the pre-fix code)."""
+    players, squad = _pool()
+    proj = _flat_projections(players, squad, gws=(1, 2))
+    position = players.set_index("id")["position"]
+    team = players.set_index("id")["team_id"]
+    owned_mids = [p for p in squad if position[p] == "MID"][:3]
+    unowned_mids = players[
+        (players["position"] == "MID") & ~players["id"].isin(squad)
+        & ~players["team_id"].isin(set(team[squad]))
+    ]["id"].tolist()[:3]
+    assert len(unowned_mids) == 3
+
+    def set_xpts(pid, gw, value):
+        proj.loc[(proj["player_id"] == pid) & (proj["gameweek"] == gw), "xpts"] = value
+
+    for a, b in zip(owned_mids, unowned_mids, strict=True):
+        set_xpts(a, 1, 6.0)
+        set_xpts(a, 2, 0.0)
+        set_xpts(b, 1, 3.0)
+        set_xpts(b, 2, 8.0)
+    # Pin the captaincy on an untouched owned forward so it never moves.
+    fwd = next(p for p in squad if position[p] == "FWD")
+    set_xpts(fwd, 1, 20.0)
+    set_xpts(fwd, 2, 20.0)
+
+    plan = evaluate_transfers(
+        squad, proj, players, free_transfers=1, available_budget=200.0,
+        wildcard_active=True, transfer_rules=_NO_FRICTION, horizon=2,
+    )
+    bought_now = {t["player_id"] for t in plan.transfers_in}
+    assert len(bought_now) == 2 and bought_now <= set(unowned_mids)
+    assert plan.hits_taken == 0

@@ -540,6 +540,17 @@ def evaluate_transfers(
 
     if wildcard_active:
         prob += ft[0] == SQUAD.squad_size
+        # FPL leaves the allowance unchanged across a chip week (2026-09-09,
+        # see roll_forward_free_transfers), so next week has exactly what this
+        # week had before the chip. Rolled forward from the 15 above instead,
+        # ft[1] reached the banking cap of 5 (audit 2026-12-04): the planner
+        # deferred moves to next week believing they would be free, and would
+        # in fact have paid hits for them. Replaces the week-0 roll-forward
+        # in the loop below, which would contradict it.
+        prob += ft[1] == max(
+            trules.free_transfers_per_gw,
+            min(free_transfers, trules.max_banked_free_transfers),
+        )
     else:
         prob += ft[0] == free_transfers
 
@@ -616,9 +627,10 @@ def evaluate_transfers(
         # xPts/GW each with one free transfer: it took one transfer and zero
         # hits. Transfers beyond the allowance are paid for in points (the
         # objective's hit term), not out of next week's allowance.
-        prob += ft[w + 1] <= ft[w] - n_trans[w] + hit[w] + trules.free_transfers_per_gw
-        prob += ft[w + 1] <= trules.max_banked_free_transfers
-        prob += ft[w + 1] >= trules.free_transfers_per_gw
+        if not (wildcard_active and w == 0):
+            prob += ft[w + 1] <= ft[w] - n_trans[w] + hit[w] + trules.free_transfers_per_gw
+            prob += ft[w + 1] <= trules.max_banked_free_transfers
+            prob += ft[w + 1] >= trules.free_transfers_per_gw
 
     def _switching_cost(w: int) -> float:
         """The flat per-transfer cost, zeroed on a wildcard week (2026-08-18,
