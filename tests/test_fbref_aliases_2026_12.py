@@ -23,6 +23,9 @@ CASES = [
     ("Emanuel Emegha", "Emmanuel Emegha", "Emegha"),
     ("Nicolás González", "Nico González Iglesias", "N.Gonzalez"),
     ("Chema", "José María Andrés Baixauli", "Andrés"),
+    ("Charly Alcaraz", "Carlos Alcaraz Durán", "Alcaraz"),
+    ("Timur Tuterov", "Tymur Tutierov", "Tutierov"),
+    ("Riquelme Angulo", "Juan Angulo", "J.Angulo"),
 ]
 
 
@@ -41,6 +44,11 @@ def name_map() -> dict[str, int]:
 @pytest.mark.parametrize("pid,case", list(enumerate(CASES, start=1)))
 def test_fbref_spelling_resolves_to_the_stored_player(name_map, pid, case):
     assert _match_player(case[0], name_map) == pid
+
+
+def test_whoscored_full_nickname_resolves_like_fbref_short_one(name_map):
+    """WhoScored writes "Chema Andrés" where FBref writes "Chema"."""
+    assert _match_player("Chema Andrés", name_map) == _match_player("Chema", name_map)
 
 
 def test_unmatched_names_are_warned_by_name(caplog):

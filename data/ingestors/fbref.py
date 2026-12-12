@@ -397,6 +397,14 @@ _KNOWN_ALIASES: dict[str, str] = {
     # FBref's Newcastle "Nicolas Gonzalez" is the ex-City Nico Gonzalez; the
     # Argentine of the same name has never been a PL player.
     "nicolas gonzalez": "nico gonzalez iglesias",
+    # 2026-12-11 run log. WhoScored spells Brighton's Andres and Everton's
+    # Alcaraz by nickname; FBref transliterates Sunderland's Tutierov
+    # differently and uses Juan Angulo's middle name (one 9-minute cameo,
+    # matching FPL's 9 minutes for J.Angulo, not Nilson Angulo's 591).
+    "chema andres": "jose maria andres baixauli",
+    "charly alcaraz": "carlos alcaraz duran",
+    "timur tuterov": "tymur tutierov",
+    "riquelme angulo": "juan angulo",
     # Single token, so only an alias can reach it; one Chema in the league.
     "chema": "jose maria andres baixauli",
 }
