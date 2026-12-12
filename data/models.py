@@ -264,6 +264,15 @@ class PlayerGameweekStats(Base):
     expected_goals: Mapped[float | None] = mapped_column(Float, nullable=True)
     expected_assists: Mapped[float | None] = mapped_column(Float, nullable=True)
 
+    # FPL's own per-fixture defensive counts (2025-26 onward) -- the numbers
+    # the DefCon award is scored on. NULL when FPL did not supply them.
+    tackles: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    clearances_blocks_interceptions: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    recoveries: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    defensive_contribution: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     player: Mapped["Player"] = relationship("Player", back_populates="gw_stats")
 
 
@@ -413,6 +422,9 @@ class PlayerMatchEvents(Base):
     being_tackled: Mapped[int] = mapped_column(Integer, default=0)
     penalties_conceded: Mapped[int] = mapped_column(Integer, default=0)
     penalties_missed: Mapped[int] = mapped_column(Integer, default=0)
+    # FBref's PKatt. NULL on rows scraped before the column existed, so
+    # "not recorded" never reads as "took none". Opta npxG needs it.
+    penalties_attempted: Mapped[int | None] = mapped_column(Integer, nullable=True)
     yellow_cards: Mapped[int] = mapped_column(Integer, default=0)
     red_cards: Mapped[int] = mapped_column(Integer, default=0)
     own_goals: Mapped[int] = mapped_column(Integer, default=0)

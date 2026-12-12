@@ -32,7 +32,7 @@ import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.dialects.sqlite import insert
 
-from config.strategy import DEFCON, HISTORICAL_CLOSING_ODDS_IN_MODEL, SCORING
+from config.strategy import DATA_SOURCES, DEFCON, HISTORICAL_CLOSING_ODDS_IN_MODEL, SCORING
 from data.db import get_session
 from data.models import ProjectionSample
 from projection import bonus as bonus_mod
@@ -442,7 +442,8 @@ def load_all_stats(season: str) -> pd.DataFrame:
                 ps.chance_of_playing_next_round AS chance_of_playing_next_round,
                 COALESCE(x.xg, 0) AS xg, COALESCE(x.xa, 0) AS xa,
                 COALESCE(x.xgi, 0) AS xgi, COALESCE(x.npxg, 0) AS npxg,
-                COALESCE(x.shots, 0) AS shots, COALESCE(x.key_passes, 0) AS key_passes
+                COALESCE(x.shots, 0) AS shots, COALESCE(x.key_passes, 0) AS key_passes,
+                s.expected_goals AS opta_xg, s.expected_assists AS opta_xa
             FROM player_gw_stats s
             JOIN players p ON p.id = s.player_id
             JOIN gameweeks g ON g.id = s.gameweek AND g.season = s.season
@@ -460,9 +461,98 @@ def load_all_stats(season: str) -> pd.DataFrame:
             WHERE s.season = :season
             ORDER BY s.player_id, s.gameweek
         """)
-        return pd.read_sql(query, db.bind, params={"season": season})
+        df = pd.read_sql(query, db.bind, params={"season": season})
     finally:
         db.close()
+    if DATA_SOURCES.xg_source == "opta":
+        return apply_opta_xg(df, load_penalty_attempts(season), DATA_SOURCES.opta_penalty_xg)
+    return df.drop(columns=["opta_xg", "opta_xa"])
+
+
+def load_penalty_attempts(season: str) -> pd.DataFrame:
+    """``player_id, gameweek, pens``: penalties a player took, for Opta npxG.
+
+    Understat prices every penalty at one fixed xG, so a real Understat row
+    gives the exact count as ``(xg - npxg) / understat_penalty_xg``,
+    where it exists. FBref's per-match ``PKatt`` otherwise (larger of the two
+    where both do). A (player, gw)
+    in neither is absent, which ``apply_opta_xg`` reads as no penalty.
+    """
+    db = get_session()
+    try:
+        us = pd.read_sql(
+            text(
+                "SELECT player_id, gameweek, "
+                "ROUND((xg - npxg) / :step) AS pens FROM player_xg_stats "
+                "WHERE season = :s AND (source IS NULL OR source != 'fpl_fallback')"
+            ),
+            db.bind, params={"s": season, "step": DATA_SOURCES.understat_penalty_xg},
+        )
+        fb = pd.read_sql(
+            text(
+                "SELECT player_id, gameweek, SUM(penalties_attempted) AS pens "
+                "FROM player_match_events WHERE season = :s "
+                "AND penalties_attempted IS NOT NULL GROUP BY player_id, gameweek"
+            ),
+            db.bind, params={"s": season},
+        )
+    finally:
+        db.close()
+    # Where both exist, the larger count. They agreed on 2456 of 2457 overlapping
+    # player-GWs in 2026-27; the one miss was an Understat row of all zeros
+    # (a match it never priced) against FBref's one attempt.
+    both = pd.concat([us, fb], ignore_index=True)
+    return both.groupby(["player_id", "gameweek"], as_index=False)["pens"].max()
+
+
+def apply_opta_xg(
+    df: pd.DataFrame, pens: pd.DataFrame, penalty_xg: float
+) -> pd.DataFrame:
+    """Swap the Understat xG columns for FPL's per-fixture Opta values. Pure.
+
+    Rows FPL published no xG for (2022-23 GW1-15 and earlier) keep the
+    Understat values, so a backtest over those seasons is unchanged.
+    ``npxg`` subtracts ``penalty_xg`` per attempt from the player's gameweek
+    total, spread over a double gameweek's fixtures by their xG. Without it
+    ``goal_weight``'s penalty-duty decomposition would count a taker's
+    penalties twice. ``shots``/``key_passes`` are not Opta's and stay as
+    they were.
+    """
+    out = df.copy()
+    # COALESCE(x.xg, 0) over a season with no Understat row at all reads back
+    # as int64, which would refuse the float assignment below.
+    for col in ("xg", "xa", "xgi", "npxg"):
+        out[col] = out[col].astype(float)
+    has = out["opta_xg"].notna()
+    if not has.any():
+        return out.drop(columns=["opta_xg", "opta_xa"])
+    key = ["player_id", "gameweek"]
+    opta = out.loc[has, key + ["opta_xg"]]
+    gw_xg = opta.groupby(key)["opta_xg"].transform("sum")
+    if pens.empty:
+        n_pens = pd.Series(0.0, index=opta.index)
+    else:
+        pen_map = pens.set_index(key)["pens"]
+        idx = pd.MultiIndex.from_frame(opta[key])
+        n_pens = pd.Series(pen_map.reindex(idx).fillna(0.0).to_numpy(), index=opta.index)
+    gw_np = (gw_xg - penalty_xg * n_pens).clip(lower=0.0)
+    frac = (gw_np / gw_xg).where(gw_xg > 0, 0.0)
+    out.loc[has, "xg"] = out.loc[has, "opta_xg"]
+    out.loc[has, "xa"] = out.loc[has, "opta_xa"].fillna(0.0)
+    out.loc[has, "npxg"] = opta["opta_xg"] * frac
+    out.loc[has, "xgi"] = out.loc[has, "xg"] + out.loc[has, "xa"]
+
+    # A played gameweek with no penalty record at all reads every taker's
+    # penalties as open play. Say so rather than double-count in silence.
+    known = set(pens["gameweek"].unique()) if not pens.empty else set()
+    blind = sorted(int(g) for g in set(out.loc[has, "gameweek"].unique()) - known)
+    if blind:
+        season = out["season"].iat[0] if "season" in out.columns else "?"
+        logger.warning(
+            "Opta npxG %s: GW%s have no penalty record from Understat or FBref -- "
+            "penalties there count as open-play xG", season, blind,
+        )
+    return out.drop(columns=["opta_xg", "opta_xa"])
 
 
 def load_defcon_events(season: str) -> pd.DataFrame:
@@ -474,7 +564,7 @@ def load_defcon_events(season: str) -> pd.DataFrame:
     without it — real FWD P(bonus>0) 15.1% vs 8.6% modelled)."""
     db = get_session()
     try:
-        return pd.read_sql(
+        events = pd.read_sql(
             text("""
                 SELECT player_id, gameweek, season,
                        clearances, blocks, interceptions, tackles, recoveries,
@@ -483,8 +573,88 @@ def load_defcon_events(season: str) -> pd.DataFrame:
             """),
             db.bind, params={"season": season},
         )
+        if DATA_SOURCES.defcon_source != "fpl":
+            return events
+        fpl = pd.read_sql(
+            text("""
+                SELECT player_id, gameweek, season,
+                       SUM(clearances_blocks_interceptions) AS fpl_cbi,
+                       SUM(tackles) AS fpl_tackles, SUM(recoveries) AS fpl_recoveries
+                FROM player_gw_stats
+                WHERE season = :season AND clearances_blocks_interceptions IS NOT NULL
+                GROUP BY player_id, gameweek, season
+            """),
+            db.bind, params={"season": season},
+        )
     finally:
         db.close()
+    return merge_fpl_defcon(events, fpl)
+
+
+_EVENT_DEFCON_FIELDS = (
+    "clearances", "blocks", "interceptions", "tackles", "recoveries", "dribbles",
+)
+
+
+def merge_fpl_defcon(events: pd.DataFrame, fpl: pd.DataFrame) -> pd.DataFrame:
+    """Attach FPL's own CBI/tackles/recoveries to the match events. Pure.
+
+    Outer join: a player-gameweek FPL counted but no scraper matched (a
+    name-mapping gap) still gets its DefCon count. ``fpl_*`` stay NaN where
+    FPL sent nothing, and ``defcon_counts`` falls back to the events there.
+    """
+    if fpl.empty:
+        return events
+    key = ["player_id", "gameweek", "season"]
+    # One row per gameweek BEFORE joining: FPL's count is a gameweek total,
+    # and merged onto a double gameweek's two match rows it would be summed
+    # twice by ``attach_defcon``.
+    fields = [c for c in _EVENT_DEFCON_FIELDS if c in events.columns]
+    events = events.groupby(key, as_index=False)[fields].sum()
+    out = events.merge(fpl, on=key, how="outer")
+    for col in _EVENT_DEFCON_FIELDS:
+        if col in out.columns:
+            out[col] = out[col].fillna(0)
+    return out
+
+
+def attach_defcon(df: pd.DataFrame, defcon_events: pd.DataFrame) -> pd.DataFrame:
+    """Left-join per-row ``cbit``/``cbirt``/``dribbles`` onto ``df``. Pure.
+
+    ``df`` has one row per FIXTURE (a double gameweek has two), while FPL's
+    counts are per gameweek and the scraped events per match, and neither can
+    be keyed to ``df``'s fixture rows. Joining on (player, gameweek) gave
+    every fixture row the whole gameweek's total -- and with events, 2 x 2 = 4
+    duplicated rows -- so a DGW read as a doubled DefCon rate for the next
+    five gameweeks. Summed per gameweek and divided by the player's fixture
+    rows instead, each row carries the per-match mean: the rolling rate over
+    rows stays a per-match rate and the row count is unchanged.
+    """
+    key = ["player_id", "gameweek", "season"]
+    cols = ["cbit", "cbirt", "dribbles"]
+    per_gw = defcon_counts(defcon_events).groupby(key, as_index=False)[cols].sum()
+    out = df.merge(per_gw, on=key, how="left", validate="many_to_one")
+    rows = out.groupby(key)["player_id"].transform("size")
+    for col in cols:
+        out[col] = out[col] / rows
+    return out
+
+
+def defcon_counts(de: pd.DataFrame) -> pd.DataFrame:
+    """``cbit`` (DEF) and ``cbirt`` (MID/FWD) per row: FPL's counts where it
+    sent them, otherwise the scraped events'. Pure; returns a copy."""
+    de = de.copy()
+    ev_cbit = de["clearances"] + de["blocks"] + de["interceptions"] + de["tackles"]
+    ev_cbirt = ev_cbit + de["recoveries"]
+    if "fpl_cbi" in de.columns:
+        has = de["fpl_cbi"].notna()
+        fpl_cbit = de["fpl_cbi"] + de["fpl_tackles"].fillna(0)
+        de["cbit"] = fpl_cbit.where(has, ev_cbit)
+        de["cbirt"] = (fpl_cbit + de["fpl_recoveries"].fillna(0)).where(has, ev_cbirt)
+    else:
+        de["cbit"] = ev_cbit
+        de["cbirt"] = ev_cbirt
+    return de
 
 
 # ---------------------------------------------------------------------------
@@ -586,13 +756,7 @@ def load_prior_season_rates(prior_season: str) -> pd.DataFrame:
     df = hist.copy()
     defcon_events = load_defcon_events(prior_season)
     if not defcon_events.empty:
-        de = defcon_events.copy()
-        de["cbit"] = de["clearances"] + de["blocks"] + de["interceptions"] + de["tackles"]
-        de["cbirt"] = de["cbit"] + de["recoveries"]
-        df = df.merge(
-            de[["player_id", "gameweek", "season", "cbit", "cbirt", "dribbles"]],
-            on=["player_id", "gameweek", "season"], how="left",
-        )
+        df = attach_defcon(df, defcon_events)
     if "minutes" in df.columns:
         df = df[df["minutes"] > 0]
     if df.empty:
@@ -698,13 +862,7 @@ def _build_rolling_features(
     if target_gw is not None and "gameweek" in df.columns:
         df = df[df["gameweek"] < target_gw]
     if not defcon_events.empty:
-        de = defcon_events.copy()
-        de["cbit"] = de["clearances"] + de["blocks"] + de["interceptions"] + de["tackles"]
-        de["cbirt"] = de["cbit"] + de["recoveries"]
-        df = df.merge(
-            de[["player_id", "gameweek", "season", "cbit", "cbirt", "dribbles"]],
-            on=["player_id", "gameweek", "season"], how="left",
-        )
+        df = attach_defcon(df, defcon_events)
     for col in ("cbit", "cbirt", "dribbles"):
         if col not in df.columns:
             df[col] = 0.0

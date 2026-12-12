@@ -82,10 +82,15 @@ class StepRecord:
     postcondition_label: str | None = None
     postcondition_count: int | None = None
     postcondition_warning: str | None = None
+    # The decision no longer reads this step's output (2026-12-12: Understat,
+    # once xG comes from Opta). It still runs, and its failures are still
+    # recorded and listed, but they do not mark the run degraded -- a status
+    # that is degraded every week hides the week something real breaks.
+    advisory: bool = False
 
     @property
-    def problem(self) -> bool:
-        """Did this step fail: non-zero exit, or its post-condition found no data?
+    def failed(self) -> bool:
+        """Non-zero exit, or its post-condition found no data.
 
         ERROR lines and tracebacks alone do NOT count. The scrapers retry and
         log each failed attempt, so a step that recovered would otherwise mark
@@ -97,9 +102,14 @@ class StepRecord:
         return bool(self.exit_code not in (0, None) or self.postcondition_warning)
 
     @property
+    def problem(self) -> bool:
+        """A failure that degrades the run: ``failed`` and not advisory."""
+        return self.failed and not self.advisory
+
+    @property
     def noisy(self) -> bool:
         """Exited cleanly but logged errors or tracebacks on the way."""
-        return not self.skipped and not self.problem and bool(self.error_lines or self.tracebacks)
+        return not self.skipped and not self.failed and bool(self.error_lines or self.tracebacks)
 
 
 @dataclass

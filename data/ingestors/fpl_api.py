@@ -575,6 +575,13 @@ _SUM_HISTORY_FIELDS = (
 )
 
 
+# FPL's per-fixture defensive counts (2025-26 onward), the DefCon ground
+# truth. Summed like the stats above, but NULL-preserving like xG.
+_DEFCON_HISTORY_FIELDS = (
+    "tackles", "clearances_blocks_interceptions", "recoveries", "defensive_contribution",
+)
+
+
 # Never NULL. SQLite does not treat two NULLs as equal for uniqueness, so a
 # NULL ``opponent_team_id`` makes ``on_conflict_do_update`` match nothing and
 # insert a fresh duplicate row on every single re-run. 0 is never a real FPL
@@ -622,6 +629,8 @@ def _history_rows(history: list[dict]) -> dict[tuple[int, int], dict]:
             acc["fpl_fixture_id"] = None
             acc["expected_goals"] = None
             acc["expected_assists"] = None
+            for field in _DEFCON_HISTORY_FIELDS:
+                acc[field] = None
             by_key[key] = acc
         for field in _SUM_HISTORY_FIELDS:
             acc[field] += entry.get(field, 0) or 0
@@ -637,6 +646,12 @@ def _history_rows(history: list[dict]) -> dict[tuple[int, int], dict]:
             raw = entry.get(field)
             if raw is not None:
                 acc[field] = (acc[field] or 0.0) + float(raw)
+        # Same NULL-vs-0 rule: the DefCon read path falls back to the scraped
+        # match events wherever FPL sent nothing.
+        for field in _DEFCON_HISTORY_FIELDS:
+            raw = entry.get(field)
+            if raw is not None:
+                acc[field] = (acc[field] or 0) + int(raw)
     return by_key
 
 

@@ -246,6 +246,103 @@ def run_xg_liveness_check(season: str = _LIVE_SEASON) -> list:
     )
 
 
+# Played rows in the newest gameweek that must carry FPL's own values once
+# the projection reads them (DATA_SOURCES, 2026-12-12). FPL sends both for
+# every player who played; the live season sat at 100% for GW1-14.
+_FPL_SOURCE_MIN_COVERAGE = 0.9
+
+
+def run_fpl_source_coverage_check(season: str = _LIVE_SEASON) -> list:
+    """Is FPL still sending the xG and defensive counts the model now reads?
+
+    Since 2026-12-12 the attacking shares come from ``player_gw_stats.
+    expected_goals``/``expected_assists`` and the DefCon rate from its
+    ``clearances_blocks_interceptions``/``tackles``/``recoveries``. Both are
+    NULL when FPL omits them, and both read paths then fall back quietly (to
+    Understat rows and to the scraped events). A renamed field upstream would
+    therefore degrade the projection without anything failing. This checks the
+    newest played gameweek, which is the one a rename would hit first.
+    """
+    from sqlalchemy import text
+
+    from config.strategy import DATA_SOURCES
+    from data.db import get_session
+    from data.quality_checks import QualityIssue
+
+    columns = []
+    if DATA_SOURCES.xg_source == "opta":
+        columns.append("expected_goals")
+    if DATA_SOURCES.defcon_source == "fpl":
+        columns.append("clearances_blocks_interceptions")
+    if not columns:
+        return []
+    db = get_session()
+    try:
+        gw = db.execute(
+            text("SELECT MAX(gameweek) FROM player_gw_stats WHERE season = :s AND minutes > 0"),
+            {"s": season},
+        ).scalar()
+        if gw is None:
+            return []
+        played = db.execute(
+            text(
+                "SELECT COUNT(*) FROM player_gw_stats "
+                "WHERE season = :s AND gameweek = :gw AND minutes > 0"
+            ),
+            {"s": season, "gw": gw},
+        ).scalar() or 0
+        counts = {
+            col: db.execute(
+                text(
+                    f"SELECT COUNT(*) FROM player_gw_stats WHERE season = :s "
+                    f"AND gameweek = :gw AND minutes > 0 AND {col} IS NOT NULL"
+                ),
+                {"s": season, "gw": gw},
+            ).scalar() or 0
+            for col in columns
+        }
+        # Opta npxG needs penalty attempts. With Understat down they come only
+        # from FBref; if neither covered the gameweek, takers' penalties sit in
+        # npxG AND in penalty_duty, i.e. counted twice (assemble.apply_opta_xg).
+        pen_rows = None
+        if DATA_SOURCES.xg_source == "opta":
+            pen_rows = db.execute(
+                text(
+                    "SELECT (SELECT COUNT(*) FROM player_match_events WHERE season = :s "
+                    "AND gameweek = :gw AND penalties_attempted IS NOT NULL) + "
+                    "(SELECT COUNT(*) FROM player_xg_stats WHERE season = :s "
+                    "AND gameweek = :gw AND xg > 0 "
+                    "AND (source IS NULL OR source != 'fpl_fallback'))"
+                ),
+                {"s": season, "gw": gw},
+            ).scalar() or 0
+    finally:
+        db.close()
+    issues = []
+    if pen_rows == 0 and played:
+        issues.append(QualityIssue(
+            check="fpl_source_coverage",
+            severity="error",
+            message=(
+                f"{season} GW{gw}: no penalty record from FBref (penalties_attempted) or "
+                f"Understat -- Opta npxG there still contains penalties, so takers are "
+                f"counted twice. Re-run scripts/scrape_fbref.py {season}."
+            ),
+        ))
+    for col, n in counts.items():
+        if played and n / played < _FPL_SOURCE_MIN_COVERAGE:
+            issues.append(QualityIssue(
+                check="fpl_source_coverage",
+                severity="error",
+                message=(
+                    f"player_gw_stats.{col} ({season} GW{gw}): only {n}/{played} played "
+                    f"rows carry it -- FPL may have renamed or dropped the field, and the "
+                    f"projection is quietly falling back to the old source."
+                ),
+            ))
+    return issues
+
+
 def run_copied_column_checks() -> list:
     """Columns that should differ from each other but do not.
 
@@ -538,6 +635,7 @@ def main() -> int:
     issues += run_projection_sanity_checks()
     issues += run_odds_feature_liveness_check()
     issues += run_xg_liveness_check()
+    issues += run_fpl_source_coverage_check()
 
     if not issues:
         logger.info("data quality gate: all checks passed")

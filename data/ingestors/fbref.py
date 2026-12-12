@@ -158,6 +158,9 @@ def map_summary_row(raw: Mapping) -> dict:
     pkatt = _num(raw, _SUMMARY_PKATT)
     if pkatt:
         out["penalties_missed"] = max(int(pkatt) - int(pk), 0)
+    if _SUMMARY_PKATT in raw and raw[_SUMMARY_PKATT] is not None:
+        # Penalty attempts, for Opta npxG (data_sources.opta_penalty_xg).
+        out["penalties_attempted"] = int(pkatt or 0)
     # ints for everything except the percentage
     return {
         k: (round(v, 1) if k == "pass_completion_pct" else int(v))

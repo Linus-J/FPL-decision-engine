@@ -35,7 +35,9 @@ def _as_record(step: dict[str, Any]) -> StepRecord:
 
 
 def _step_problem(step: dict[str, Any]) -> bool:
-    return _as_record(step).problem
+    # ``failed``, not ``problem``: an advisory step's outage is still a
+    # recurring problem worth seeing, it just does not degrade the run.
+    return _as_record(step).failed
 
 
 def _short(name: str) -> str:
@@ -67,12 +69,14 @@ def _format_run(run: dict[str, Any]) -> str:
     steps = [_as_record(s) for s in run.get("steps", [])]
     problems = [_short(s.name) for s in steps if s.problem]
     noisy = [_short(s.name) for s in steps if s.noisy]
+    advisory = [_short(s.name) for s in steps if s.failed and s.advisory]
     gw = run.get("target_gw")
     line = (
         f"{run.get('started_at', '?'):<21} GW{gw if gw is not None else '?':<3} "
         f"{run.get('status', '?'):<11} {run.get('duration_s') or 0:>7.0f}s  "
         f"{', '.join(problems) if problems else '-'}"
     )
+    line += f"  (advisory failed: {', '.join(advisory)})" if advisory else ""
     return line + (f"  (noisy: {', '.join(noisy)})" if noisy else "")
 
 
@@ -80,7 +84,7 @@ def _format_step(step: dict[str, Any]) -> list[str]:
     if step.get("skipped"):
         return [f"  {_short(step['name']):<28} skipped ({step['skipped']})"]
     rec = _as_record(step)
-    flag = "!!" if rec.problem else ("~~" if rec.noisy else "ok")
+    flag = "!!" if rec.problem else ("a!" if rec.failed else ("~~" if rec.noisy else "ok"))
     lines = [
         f"  {flag} {_short(step['name']):<25} exit {step.get('exit_code')!s:<4} "
         f"{step.get('duration_s') or 0:>6.0f}s  warn {step.get('warning_lines', 0):<4} "
@@ -140,8 +144,10 @@ def main() -> int:
     streaks = recurring_problems(runs)
     if streaks:
         print("\nRecurring problems (consecutive runs, latest first):")
+        latest = {s["name"]: s for s in runs[-1].get("steps", [])}
         for name, count, since in streaks:
-            print(f"  {_short(name):<28} {count} run(s) in a row, since {since}")
+            tag = " (advisory)" if latest.get(name, {}).get("advisory") else ""
+            print(f"  {_short(name):<28} {count} run(s) in a row, since {since}{tag}")
     return 0
 
 

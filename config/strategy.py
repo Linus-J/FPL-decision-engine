@@ -89,6 +89,34 @@ class DefConRules:
 
 
 # ---------------------------------------------------------------------------
+# DATA SOURCES (2026-12-12) — which provider the attacking and defensive
+# rates are built from. Measured walk-forward, oracle minutes, as-of GW-1:
+#
+#   xG/xA shares, 2023-24..2026-27 GW8 (3,088 goals, 2,784 assists): Opta
+#   (FPL's own expected_goals/assists) beats Understat on mean log-likelihood
+#   of who scored by +0.029 per goal (z 4.7) and who assisted by +0.063 per
+#   assist (z 5.4) -- and in every season separately. Excluding scorers
+#   Understat never name-matched it is still +0.013 (z 2.6) / +0.044 (z 4.0).
+#   DefCon, next-GW hit log loss: FPL's own CBIT/CBIRT counts 0.390 vs the
+#   FBref/WhoScored match events 0.450 on 2025-26 (z 9.8), 0.407 vs 0.413 on
+#   2026-27 GW2-10 (z 1.0). FPL's counts are also what FPL scores.
+#
+# Both are in-house with the FPL ingest, so neither depends on a scraper.
+# "understat" / "events" restore the previous sources exactly.
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DataSourceRules:
+    xg_source: str = "opta"          # "opta" (player_gw_stats) | "understat" (player_xg_stats)
+    defcon_source: str = "fpl"       # "fpl" (player_gw_stats) | "events" (player_match_events)
+    # Opta's xG for a penalty. Median of FPL xG minus scaled Understat npxG
+    # over 2024-25/2025-26 player-GWs with exactly one penalty: 0.790 both.
+    opta_penalty_xg: float = 0.79
+    # Understat prices every penalty at this, so (xg - npxg) / it = attempts.
+    understat_penalty_xg: float = 0.7612
+
+
+# ---------------------------------------------------------------------------
 # BONUS POINTS SYSTEM (BPS) — 26/27 metric weights. Source of truth for the
 # BPS simulator (plan §4.7 / Appendix A.3). These are the per-action BPS
 # contributions; the top-3 BPS totals in a match receive 3/2/1 bonus points.
@@ -858,6 +886,7 @@ class PriorLeagueRules:
 
 SCORING = ScoringRules()
 DEFCON = DefConRules()
+DATA_SOURCES = DataSourceRules()
 BPS_WEIGHTS = BPSWeights()
 
 # The four numeric BPS changes 26/27 made vs 25/26 (see inline deltas above).

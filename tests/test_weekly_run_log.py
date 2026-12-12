@@ -176,8 +176,12 @@ def test_history_records_every_step_and_the_failing_postcondition(weekly):
     understat = next(s for s in run["steps"] if s["name"] == "scripts/scrape_understat_xg.py")
     assert understat["postcondition_count"] == 0
     assert "EMPTY" in understat["postcondition_warning"]
-    # Exit codes were all 0, but the run is not "ok": Understat left no data.
-    assert run["status"] == "degraded"
+    # Understat left no data and that is recorded, but since 2026-12-12 the
+    # projection reads Opta xG, so the step is advisory and the run stays ok.
+    # (A non-advisory empty post-condition still degrades: see
+    # test_opta_data_sources.py::test_an_advisory_failure_is_recorded_...)
+    assert understat["advisory"] is True
+    assert run["status"] == "ok"
     assert Path(run["log_file"]).exists()
 
 

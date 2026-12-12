@@ -50,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from config.strategy import DATA_SOURCES  # noqa: E402 -- needs the sys.path insert above
 from scripts.weekly_run_log import (  # noqa: E402 -- needs the sys.path insert above
     HISTORY_FILENAME,
     RunRecord,
@@ -204,12 +205,15 @@ def _run_or_warn(
     env: dict[str, str] | None = None,
     *,
     postcondition: tuple | None = None,
+    advisory: bool = False,
 ) -> None:
     """Run a best-effort step. ``postcondition`` is (label, sql, params) or
     (label, sql, params, expected) naming the data the step must leave
-    behind; ``expected`` is the count that means complete."""
+    behind; ``expected`` is the count that means complete. An ``advisory``
+    step's failure is recorded but does not degrade the run."""
     step = _run(record, args, env=env)
     step.name = step_name
+    step.advisory = advisory
     if step.exit_code != 0:
         logger.warning(
             "%s exited with code %d -- continuing with whatever data is already "
@@ -541,6 +545,11 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
     #
     # Warn-only like its neighbours: a failed xG refresh degrades the
     # projection, it does not invalidate the week's decision.
+    #
+    # Advisory since 2026-12-12: with DATA_SOURCES.xg_source == "opta" the
+    # projection reads FPL's own xG and FBref's penalty attempts, so an
+    # Understat outage (down since ~2026-10-31) no longer touches the decision
+    # and should not mark every week degraded.
     if _season_has_started(args.season):
         _run_or_warn(
             record,
@@ -558,6 +567,7 @@ def _run_pipeline(args: argparse.Namespace, record: RunRecord) -> None:
                 "AND (source IS NULL OR source != 'fpl_fallback')",
                 {"s": args.season, "gw": target_gw},
             ),
+            advisory=DATA_SOURCES.xg_source == "opta",
         )
 
     gw = live_current_gw or _current_gameweek()

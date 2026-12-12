@@ -12,6 +12,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 
 import httpx
 import pandas as pd
+from sqlalchemy import text
 from sqlalchemy.dialects.sqlite import insert
 
 from data.db import get_session, init_db
@@ -428,6 +429,113 @@ def _ingest_dataframe(
     return inserted, skipped
 
 
+# --- Opta xG/xA + FPL defensive counts on rows already backfilled (2026-12-12) ---
+
+OPTA_COLUMNS = (
+    "expected_goals", "expected_assists",
+    "tackles", "clearances_blocks_interceptions", "recoveries", "defensive_contribution",
+)
+_INT_OPTA_COLUMNS = frozenset(OPTA_COLUMNS[2:])
+
+
+def opta_update_rows(df: pd.DataFrame) -> list[dict]:
+    """merged_gw.csv -> one dict per (element, GW, opponent) carrying whichever
+    of ``OPTA_COLUMNS`` FPL published. Pure/testable.
+
+    A column FPL did not publish yet is NULL, never 0. The archive carries
+    ``expected_goals`` as a column of zeros for 2022-23 GW1-15 (FPL added
+    Opta xG mid-season), so a gameweek whose column sums to exactly zero
+    across every player is treated as unpublished: no real gameweek has zero
+    xG in all ten matches. Rows sharing one key (never in real data) sum, as
+    the live ingest does.
+    """
+    df = df.rename(columns={"round": "GW"}) if "GW" not in df.columns else df
+    present = [c for c in OPTA_COLUMNS if c in df.columns]
+    if not present or not {"element", "GW", "opponent_team"}.issubset(df.columns):
+        return []
+    d = df[["element", "GW", "opponent_team", *present]].copy()
+    for col in ("element", "GW", "opponent_team", *present):
+        d[col] = pd.to_numeric(d[col], errors="coerce")
+    d = d.dropna(subset=["element", "GW", "opponent_team"])
+    agg = d.groupby(["element", "GW", "opponent_team"], as_index=False)[present].sum(min_count=1)
+    published = {c: set(agg.groupby("GW")[c].sum().loc[lambda s: s != 0].index) for c in present}
+    rows: list[dict] = []
+    for r in agg.to_dict("records"):
+        gw = int(r["GW"])
+        row = {"element": int(r["element"]), "GW": gw, "opponent_team_id": int(r["opponent_team"])}
+        for c in present:
+            v = r[c]
+            if gw not in published[c] or pd.isna(v):
+                row[c] = None
+            else:
+                row[c] = int(v) if c in _INT_OPTA_COLUMNS else round(float(v), 4)
+        rows.append(row)
+    return rows
+
+
+def write_opta_rows(
+    season: str,
+    rows: list[dict],
+    elem_to_code: dict[int, int],
+    code_to_dbid: dict[int, int],
+) -> tuple[int, int]:
+    """UPDATE the existing player_gw_stats rows; never inserts. Returns
+    (rows updated, rows with no matching player or row)."""
+    db = get_session()
+    updated = unmatched = 0
+    try:
+        for row in rows:
+            player_id = resolve_player_id(row["element"], elem_to_code, code_to_dbid)
+            if not player_id:
+                unmatched += 1
+                continue
+            cols = [c for c in OPTA_COLUMNS if c in row]
+            result = db.execute(
+                text(
+                    "UPDATE player_gw_stats SET "
+                    + ", ".join(f"{c} = :{c}" for c in cols)
+                    + " WHERE player_id = :pid AND gameweek = :gw AND season = :season"
+                    " AND opponent_team_id = :opp"
+                ),
+                {**{c: row[c] for c in cols}, "pid": player_id, "gw": row["GW"],
+                 "season": season, "opp": row["opponent_team_id"]},
+            )
+            if result.rowcount:
+                updated += result.rowcount
+            else:
+                unmatched += 1
+        db.commit()
+    finally:
+        db.close()
+    return updated, unmatched
+
+
+async def backfill_opta() -> None:
+    """Fill Opta xG/xA and FPL's defensive counts into the seasons already
+    backfilled. Idempotent; touches only ``OPTA_COLUMNS``."""
+    init_db()
+    code_to_dbid = build_code_to_dbid_map()
+    async with httpx.AsyncClient() as client:
+        for vaastav_season, db_season in SEASONS:
+            players_raw = await _fetch_csv(
+                client, PLAYERS_RAW_CSV_URL.format(base=VAASTAV_BASE, season=vaastav_season)
+            )
+            df = await _fetch_csv(
+                client, GW_CSV_URL.format(base=VAASTAV_BASE, season=vaastav_season)
+            )
+            if players_raw is None or df is None:
+                logger.warning("Season %s: archive unavailable -- skipped", db_season)
+                continue
+            rows = opta_update_rows(df)
+            updated, unmatched = write_opta_rows(
+                db_season, rows, element_code_map(players_raw), code_to_dbid
+            )
+            logger.info(
+                "Season %s: Opta/DefCon columns set on %d rows (%d unmatched)",
+                db_season, updated, unmatched,
+            )
+
+
 async def backfill() -> None:
     init_db()
     code_to_dbid = build_code_to_dbid_map()
@@ -499,6 +607,9 @@ async def backfill() -> None:
 
 
 def main() -> None:
+    if "--opta-only" in sys.argv[1:]:
+        asyncio.run(backfill_opta())
+        return
     asyncio.run(backfill())
 
 
