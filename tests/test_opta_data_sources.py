@@ -115,6 +115,23 @@ def test_opta_replaces_understat_and_takes_penalties_out_of_npxg():
     assert "opta_xg" not in out.columns
 
 
+def test_object_dtype_inputs_and_a_zero_xg_gameweek_do_not_divide_by_zero():
+    # The live 2026-12-12 run: the UNION in load_penalty_attempts returned
+    # `pens` as object dtype, so a player-GW with 0.0 Opta xG raised a
+    # Python ZeroDivisionError instead of a masked NaN.
+    df = _stats([
+        (1, 5, "2025-26", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        (2, 5, "2025-26", 0.5, 0.1, 0.6, 0.5, 0.9, 0.1),
+    ]).astype({"opta_xg": object, "opta_xa": object})
+    pens = pd.DataFrame(
+        {"player_id": [1, 2], "gameweek": [5, 5], "pens": pd.Series([0, 1], dtype=object)}
+    )
+    out = apply_opta_xg(df, pens, penalty_xg=0.79)
+    assert out["npxg"].iloc[0] == 0.0
+    assert out["npxg"].iloc[1] == pytest.approx(0.9 - 0.79)
+    assert out["npxg"].dtype == float
+
+
 def test_a_double_gameweek_penalty_is_spread_over_both_fixtures_by_xg():
     df = _stats([
         (1, 7, "2026-27", 0, 0, 0, 0, 0.99, 0.0),   # took the penalty here

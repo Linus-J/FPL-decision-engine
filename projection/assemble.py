@@ -523,6 +523,10 @@ def apply_opta_xg(
     # as int64, which would refuse the float assignment below.
     for col in ("xg", "xa", "xgi", "npxg"):
         out[col] = out[col].astype(float)
+    # A column read back with mixed NULL/None can arrive as object dtype; plain
+    # Python floats then raise ZeroDivisionError instead of yielding inf/NaN.
+    for col in ("opta_xg", "opta_xa"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)
     has = out["opta_xg"].notna()
     if not has.any():
         return out.drop(columns=["opta_xg", "opta_xa"])
@@ -534,9 +538,14 @@ def apply_opta_xg(
     else:
         pen_map = pens.set_index(key)["pens"]
         idx = pd.MultiIndex.from_frame(opta[key])
-        n_pens = pd.Series(pen_map.reindex(idx).fillna(0.0).to_numpy(), index=opta.index)
+        n_pens = pd.Series(
+            pd.to_numeric(pen_map.reindex(idx), errors="coerce").fillna(0.0).to_numpy(dtype=float),
+            index=opta.index,
+        )
+    gw_xg = gw_xg.astype(float)
     gw_np = (gw_xg - penalty_xg * n_pens).clip(lower=0.0)
-    frac = (gw_np / gw_xg).where(gw_xg > 0, 0.0)
+    safe = gw_xg.where(gw_xg > 0, 1.0)
+    frac = (gw_np / safe).where(gw_xg > 0, 0.0)
     out.loc[has, "xg"] = out.loc[has, "opta_xg"]
     out.loc[has, "xa"] = out.loc[has, "opta_xa"].fillna(0.0)
     out.loc[has, "npxg"] = opta["opta_xg"] * frac
