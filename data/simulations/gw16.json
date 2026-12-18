@@ -1,0 +1,691 @@
+{
+  "schema_version": 1,
+  "gameweek": 16,
+  "label": "GW16 \u2014 19 Dec 2026",
+  "generated_at": "2026-12-18T13:47:23.002651+00:00",
+  "squad": [
+    {
+      "player_id": 5,
+      "web_name": "Gabriel",
+      "position": "DEF",
+      "team_short": "ARS",
+      "now_cost": 8.3,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 1.0,
+        "median": 5.0,
+        "mean": 5.36,
+        "p90": 12.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 159,
+      "web_name": "Evanilson",
+      "position": "FWD",
+      "team_short": "BOU",
+      "now_cost": 6.7,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 1.0,
+        "median": 2.0,
+        "mean": 5.18,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 222,
+      "web_name": "Rushworth",
+      "position": "GKP",
+      "team_short": "COV",
+      "now_cost": 4.4,
+      "is_starting": false,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": 1,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 0.0,
+        "median": 2.0,
+        "mean": 1.9,
+        "p90": 3.0999999999999943,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 264,
+      "web_name": "Gro\u00df",
+      "position": "MID",
+      "team_short": "BHA",
+      "now_cost": 6.3,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": true,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 1.0,
+        "median": 6.0,
+        "mean": 7.133333333333334,
+        "p90": 15.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 295,
+      "web_name": "N.Jackson",
+      "position": "FWD",
+      "team_short": "AVL",
+      "now_cost": 7.1,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 0.0,
+        "median": 2.0,
+        "mean": 4.093333333333334,
+        "p90": 9.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 854,
+      "web_name": "Thomas",
+      "position": "DEF",
+      "team_short": "COV",
+      "now_cost": 3.9,
+      "is_starting": false,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": 3,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 0.0,
+        "median": 3.0,
+        "mean": 2.546666666666667,
+        "p90": 6.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 864,
+      "web_name": "Rudoni",
+      "position": "MID",
+      "team_short": "COV",
+      "now_cost": 5.1,
+      "is_starting": false,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": 2,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 2.0,
+        "median": 2.0,
+        "mean": 3.433333333333333,
+        "p90": 8.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 387,
+      "web_name": "Leno",
+      "position": "GKP",
+      "team_short": "FUL",
+      "now_cost": 4.5,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 1.0,
+        "median": 2.5,
+        "mean": 2.9133333333333336,
+        "p90": 6.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 911,
+      "web_name": "Davis",
+      "position": "DEF",
+      "team_short": "IPS",
+      "now_cost": 3.9,
+      "is_starting": false,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": 4,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 0.0,
+        "median": 1.0,
+        "mean": 1.4933333333333334,
+        "p90": 3.0999999999999943,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 932,
+      "web_name": "Muharemovi\u0107",
+      "position": "DEF",
+      "team_short": "LEE",
+      "now_cost": 5.4,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": true,
+      "xpts": {
+        "p10": 1.0,
+        "median": 6.5,
+        "mean": 6.786666666666667,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 473,
+      "web_name": "Wirtz",
+      "position": "MID",
+      "team_short": "LIV",
+      "now_cost": 8.1,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 2.0,
+        "median": 5.0,
+        "mean": 6.3533333333333335,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 526,
+      "web_name": "Haaland",
+      "position": "FWD",
+      "team_short": "MCI",
+      "now_cost": 15.8,
+      "is_starting": true,
+      "is_captain": true,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 2.0,
+        "median": 8.0,
+        "mean": 8.58,
+        "p90": 17.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 597,
+      "web_name": "Barnes",
+      "position": "MID",
+      "team_short": "NEW",
+      "now_cost": 6.5,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 2.0,
+        "median": 2.0,
+        "mean": 4.833333333333333,
+        "p90": 10.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 633,
+      "web_name": "Gibbs-White",
+      "position": "MID",
+      "team_short": "NFO",
+      "now_cost": 8.0,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 2.0,
+        "median": 5.0,
+        "mean": 6.733333333333333,
+        "p90": 15.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 949,
+      "web_name": "Silva",
+      "position": "DEF",
+      "team_short": "BOU",
+      "now_cost": 5.2,
+      "is_starting": true,
+      "is_captain": false,
+      "is_vice_captain": false,
+      "bench_order": null,
+      "transferred_in": false,
+      "xpts": {
+        "p10": 0.0,
+        "median": 6.0,
+        "mean": 6.4,
+        "p90": 14.0,
+        "approx": false
+      }
+    }
+  ],
+  "top15": [
+    {
+      "player_id": 526,
+      "web_name": "Haaland",
+      "position": "FWD",
+      "team_short": "MCI",
+      "xpts": {
+        "p10": 2.0,
+        "median": 8.0,
+        "mean": 8.58,
+        "p90": 17.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 264,
+      "web_name": "Gro\u00df",
+      "position": "MID",
+      "team_short": "BHA",
+      "xpts": {
+        "p10": 1.0,
+        "median": 6.0,
+        "mean": 7.133333333333334,
+        "p90": 15.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 932,
+      "web_name": "Muharemovi\u0107",
+      "position": "DEF",
+      "team_short": "LEE",
+      "xpts": {
+        "p10": 1.0,
+        "median": 6.5,
+        "mean": 6.786666666666667,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 633,
+      "web_name": "Gibbs-White",
+      "position": "MID",
+      "team_short": "NFO",
+      "xpts": {
+        "p10": 2.0,
+        "median": 5.0,
+        "mean": 6.733333333333333,
+        "p90": 15.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 141,
+      "web_name": "Hill",
+      "position": "DEF",
+      "team_short": "BOU",
+      "xpts": {
+        "p10": 1.0,
+        "median": 6.0,
+        "mean": 6.5,
+        "p90": 11.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 949,
+      "web_name": "Silva",
+      "position": "DEF",
+      "team_short": "BOU",
+      "xpts": {
+        "p10": 0.0,
+        "median": 6.0,
+        "mean": 6.4,
+        "p90": 14.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 473,
+      "web_name": "Wirtz",
+      "position": "MID",
+      "team_short": "LIV",
+      "xpts": {
+        "p10": 2.0,
+        "median": 5.0,
+        "mean": 6.3533333333333335,
+        "p90": 13.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 226,
+      "web_name": "De Cuyper",
+      "position": "DEF",
+      "team_short": "BHA",
+      "xpts": {
+        "p10": 0.9000000000000004,
+        "median": 5.0,
+        "mean": 6.2,
+        "p90": 15.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 249,
+      "web_name": "Gomez",
+      "position": "MID",
+      "team_short": "BHA",
+      "xpts": {
+        "p10": 1.0,
+        "median": 5.0,
+        "mean": 6.166666666666667,
+        "p90": 14.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 700,
+      "web_name": "Mukiele",
+      "position": "DEF",
+      "team_short": "SUN",
+      "xpts": {
+        "p10": 1.0,
+        "median": 4.0,
+        "mean": 5.6466666666666665,
+        "p90": 12.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 478,
+      "web_name": "Szoboszlai",
+      "position": "MID",
+      "team_short": "LIV",
+      "xpts": {
+        "p10": 1.0,
+        "median": 4.0,
+        "mean": 5.56,
+        "p90": 12.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 989,
+      "web_name": "Ahoka",
+      "position": "MID",
+      "team_short": "SUN",
+      "xpts": {
+        "p10": 0.0,
+        "median": 4.0,
+        "mean": 5.493333333333333,
+        "p90": 12.0,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 5,
+      "web_name": "Gabriel",
+      "position": "DEF",
+      "team_short": "ARS",
+      "xpts": {
+        "p10": 1.0,
+        "median": 5.0,
+        "mean": 5.36,
+        "p90": 12.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 281,
+      "web_name": "Palmer",
+      "position": "MID",
+      "team_short": "CHE",
+      "xpts": {
+        "p10": 0.9000000000000004,
+        "median": 3.0,
+        "mean": 5.293333333333333,
+        "p90": 13.099999999999994,
+        "approx": false
+      }
+    },
+    {
+      "player_id": 159,
+      "web_name": "Evanilson",
+      "position": "FWD",
+      "team_short": "BOU",
+      "xpts": {
+        "p10": 1.0,
+        "median": 2.0,
+        "mean": 5.18,
+        "p90": 13.0,
+        "approx": false
+      }
+    }
+  ],
+  "history": [
+    {
+      "gameweek": 16,
+      "type": "transfers",
+      "transfers_in": [
+        "Muharemovi\u0107"
+      ],
+      "transfers_out": [
+        "Araujo"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 3.8646666666666647
+    },
+    {
+      "gameweek": 15,
+      "type": "transfers",
+      "transfers_in": [
+        "Gro\u00df"
+      ],
+      "transfers_out": [
+        "Neto"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 6.168304864735802
+    },
+    {
+      "gameweek": 14,
+      "type": "transfers",
+      "transfers_in": [
+        "Gibbs-White"
+      ],
+      "transfers_out": [
+        "Rogers"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 8.831611906300992
+    },
+    {
+      "gameweek": 13,
+      "type": "transfers",
+      "transfers_in": [
+        "Araujo",
+        "Evanilson"
+      ],
+      "transfers_out": [
+        "Vuskovic",
+        "Gonzalo"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 14.46978679840035
+    },
+    {
+      "gameweek": 11,
+      "type": "transfers",
+      "transfers_in": [
+        "N.Jackson"
+      ],
+      "transfers_out": [
+        "Thiago"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 9.958760076962193
+    },
+    {
+      "gameweek": 10,
+      "type": "transfers",
+      "transfers_in": [
+        "Gabriel"
+      ],
+      "transfers_out": [
+        "Calafiori"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 7.065706429969907
+    },
+    {
+      "gameweek": 9,
+      "type": "transfers",
+      "transfers_in": [
+        "Rogers",
+        "Neto"
+      ],
+      "transfers_out": [
+        "Gro\u00df",
+        "B.Fernandes"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 15.274775043035703
+    },
+    {
+      "gameweek": 7,
+      "type": "transfers",
+      "transfers_in": [
+        "Rushworth",
+        "Leno",
+        "Calafiori",
+        "Vuskovic",
+        "Silva",
+        "Gro\u00df",
+        "Wirtz",
+        "Barnes",
+        "Rudoni",
+        "Haaland"
+      ],
+      "transfers_out": [
+        "Raya",
+        "Dubravka",
+        "Gabriel",
+        "Tarkowski",
+        "Gu\u00e9hi",
+        "Enciso",
+        "Szoboszlai",
+        "Gibbs-White",
+        "Anderson",
+        "Jo\u00e3o Pedro"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 25.866807800596632
+    },
+    {
+      "gameweek": 7,
+      "type": "chip",
+      "chip": "wildcard",
+      "reason": "beats no-chip by 27.4 xPts \u2014 wildcard: rebuild worth +44.32 over 5 GWs",
+      "net_xpts_gain": 27.435419101977686
+    },
+    {
+      "gameweek": 6,
+      "type": "transfers",
+      "transfers_in": [
+        "Davis",
+        "Gonzalo"
+      ],
+      "transfers_out": [
+        "Virgil",
+        "Obi"
+      ],
+      "hits_taken": 1,
+      "net_xpts_gain": 10.331146349920857
+    },
+    {
+      "gameweek": 5,
+      "type": "transfers",
+      "transfers_in": [
+        "Gibbs-White"
+      ],
+      "transfers_out": [
+        "Rice"
+      ],
+      "hits_taken": 0,
+      "net_xpts_gain": 7.355193799617382
+    },
+    {
+      "gameweek": 4,
+      "type": "transfers",
+      "transfers_in": [
+        "Thomas",
+        "Enciso",
+        "Jo\u00e3o Pedro"
+      ],
+      "transfers_out": [
+        "Van Hecke",
+        "Semenyo",
+        "Neave"
+      ],
+      "hits_taken": 2,
+      "net_xpts_gain": 9.905538111910857
+    },
+    {
+      "gameweek": 3,
+      "type": "chip",
+      "chip": "freehit",
+      "reason": "beats no-chip by 11.1 xPts \u2014 free hit: 68.45 xPts",
+      "net_xpts_gain": 11.058381098233099
+    },
+    {
+      "gameweek": 2,
+      "type": "transfers",
+      "transfers_in": [
+        "Gu\u00e9hi",
+        "Rice"
+      ],
+      "transfers_out": [
+        "Pedro Porro",
+        "Gibbs-White"
+      ],
+      "hits_taken": 1,
+      "net_xpts_gain": 6.428560517084776
+    },
+    {
+      "gameweek": 2,
+      "type": "chip",
+      "chip": "3xc",
+      "reason": "TC captain xPts 7.8",
+      "net_xpts_gain": 7.805848416842972
+    },
+    {
+      "gameweek": 1,
+      "type": "initial_squad"
+    }
+  ]
+}
