@@ -567,12 +567,13 @@ class ProjectionSample(Base):
     (P-COV) — the reason samples are stored rather than just mean/var."""
 
     __tablename__ = "projection_samples"
+    # No uniqueness constraint (2026-12-19): the old one on (player, gw, season,
+    # scenario, created_at) was a 1 GB index enforcing what one write per run
+    # already guarantees. Only the latest run per (season, gameweek) is ever
+    # read, and data.migrations.prune_superseded_projection_samples deletes the
+    # rest after every write -- this index serves both the readers and that prune.
     __table_args__ = (
-        UniqueConstraint(
-            "player_id", "gameweek", "season", "scenario_id", "created_at",
-            name="uq_projection_sample",
-        ),
-        Index("ix_projection_sample_run", "created_at", "scenario_id"),
+        Index("ix_projection_sample_gw_run", "season", "gameweek", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

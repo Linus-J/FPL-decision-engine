@@ -43,7 +43,7 @@ and which players have never actually played for the club they are now at. With
 see whether a pick is a conviction or a coin toss.
 
 **Validates against itself.** A walk-forward backtest, a decision-surface
-baseline that fails when the answer changes for any reason, ~860 tests, and a
+baseline that fails when the answer changes for any reason, ~1,600 tests, and a
 cohort of ~90 shadow managers each varying one parameter through the identical
 decision code.
 
@@ -91,19 +91,19 @@ on who else plays there, so it is entered per player, with a reason and a date.
 
 ## Data sources
 
-All free tier. The free-tier defensive-action gap — clearances, blocks and
-recoveries missing from FBref — turned out to be the single biggest lever on
-projection accuracy this project found.
+All free tier. FPL's own API is now the spine for match statistics as well as
+game state: since 2026-12-12 it supplies the per-match xG/xA (Opta) and
+defensive-contribution counts the projections read (`DATA_SOURCES` in
+`config/strategy.py`). Understat went offline in November 2026 and FBref lost
+its advanced stats in January 2026, so both are now secondary.
 
 | Source | What it provides | Key |
 |---|---|---|
-| FPL API | Players, fixtures, GW history, team strengths, squad picks | Free |
+| FPL API | Players, fixtures, GW history incl. Opta xG/xA and DefCon counts, set-piece orders, squad picks | Free |
 | vaastav CSV archive | Historical GW stats 2021–25 (backfill) | Free |
-| Understat (via `soccerdata`) | Per-match xG/xA/npxG/shots/key passes | Free, browserless |
-| WhoScored (via `soccerdata`) | Per-match tackles/interceptions/clearances/blocks/recoveries — closes the DefCon and bonus gap | Free, browser required |
-| FBref (via `soccerdata`) | Match events for BPS re-scoring; prior-league bridge | Free, browser required |
+| WhoScored (via `soccerdata`) | Per-match tackles/interceptions/clearances/blocks/recoveries for the bonus-point simulator | Free, browser required |
+| FBref (via `soccerdata`) | Basic match events (shots, penalties) for BPS re-scoring; prior-league bridge | Free, browser required |
 | The Odds API | h2h + O/U 2.5 odds → team-goal Poisson λ | Free tier (500 req/month) |
-| Guardian API | Press-conference text → availability signals | Free (`api-key=test`) |
 | Transfermarkt (scraped) | Confirmed transfers and credibility-scored rumours | Free, on-demand only |
 
 ---
@@ -120,7 +120,6 @@ cp .env.example .env          # set FPL_TEAM_ID at minimum
 | `FPL_TEAM_ID` | Yes | Your FPL team ID, from the URL on the FPL site |
 | `DB_PATH` | Recommended | SQLite path. Relative paths resolve against the repo root |
 | `THE_ODDS_API_KEY` | Optional | Odds for team-goal λ. Without it, everything falls back to the fitted strength model |
-| `GUARDIAN_KEY` | Optional | Press-conference signals (defaults to the low-volume `test` key) |
 | `TELEGRAM_BOT_TOKEN` | Optional | Notifications |
 | `TELEGRAM_CHAT_ID` | Optional | Notifications |
 

@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import Engine, MetaData, inspect, text
+from sqlalchemy import Engine, MetaData, bindparam, inspect, text
 from sqlalchemy.schema import CreateTable
 
-from data.models import ChipComparisonLog, SimManager
+from data.models import ChipComparisonLog, Player, ProjectionSample, SimManager, Team
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +70,10 @@ def migrate(engine: Engine) -> bool:
 
     columns = ", ".join(c.name for c in ChipComparisonLog.__table__.columns)
     with engine.begin() as conn:
+        # Python's sqlite3 auto-commits DDL issued before the first DML, so an
+        # interrupted earlier attempt can leave the temp table behind; without
+        # this every later startup would fail on "already exists".
+        conn.execute(text(f"DROP TABLE IF EXISTS {_TMP}"))
         conn.execute(text(_new_table_ddl(engine)))
         conn.execute(text(
             f"INSERT INTO {_TMP} ({columns}) SELECT {columns} FROM chip_comparison_log"
@@ -121,4 +125,125 @@ def drop_player_press_signals(engine: Engine) -> bool:
     with engine.begin() as conn:
         conn.execute(text("DROP TABLE player_press_signals"))
     logger.info("player_press_signals dropped (Guardian press layer retired)")
+    return True
+
+
+_SAMPLES_TMP = "projection_samples_new"
+
+
+def prune_superseded_projection_samples(
+    conn, season: str | None = None, gameweeks: list[int] | None = None,
+    created_at=None,
+) -> int:
+    """Delete every ``projection_samples`` run that a later run has superseded
+    for the same (season, gameweek). Returns the number of rows deleted.
+
+    Every reader takes only the latest run per (season, gameweek)
+    (``optimiser.captaincy.load_latest_samples``, ``optimiser.joint_risk``,
+    ``scripts/site_export/payload.py``). Older draws were never read, and at
+    about 68 MB per run they had grown to 97% of the database by GW16. What is
+    kept for each gameweek is its last run, which in practice is the final
+    pre-deadline projection, so past gameweeks can still be calibrated against
+    what happened.
+
+    ``conn`` is an open SQLAlchemy connection; the caller owns the transaction.
+
+    The latest run per gameweek is computed once into a temp table, not as a
+    correlated subquery: on a table without a (season, gameweek) index the
+    subquery re-scans for every row, which on the 18M-row pre-migration table
+    did not finish in ten minutes.
+
+    The writer passes ``season``/``gameweeks``/``created_at`` (its own run),
+    which turns this into one indexed DELETE of exactly the rows that run
+    supersedes, with no full-table scan.
+    """
+    if season is not None and gameweeks and created_at is not None:
+        stmt = text(
+            "DELETE FROM projection_samples WHERE season = :s "
+            "AND gameweek IN :gws AND created_at < :c"
+        ).bindparams(bindparam("gws", expanding=True))
+        result = conn.execute(
+            stmt, {"s": season, "gws": [int(g) for g in gameweeks], "c": created_at},
+        )
+        return result.rowcount or 0
+    conn.execute(text("DROP TABLE IF EXISTS temp._latest_sample_run"))
+    conn.execute(text("""
+        CREATE TEMP TABLE _latest_sample_run AS
+        SELECT season, gameweek, MAX(created_at) AS created_at
+        FROM projection_samples GROUP BY season, gameweek
+    """))
+    result = conn.execute(text("""
+        DELETE FROM projection_samples
+        WHERE created_at < (
+            SELECT l.created_at FROM temp._latest_sample_run AS l
+            WHERE l.season = projection_samples.season
+              AND l.gameweek = projection_samples.gameweek
+        )
+    """))
+    conn.execute(text("DROP TABLE temp._latest_sample_run"))
+    return result.rowcount or 0
+
+
+def rebuild_projection_samples_slim(engine: Engine) -> bool:
+    """Drop ``uq_projection_sample`` from a database created before 2026-12-19.
+
+    SQLite cannot drop a table constraint in place, so the table is pruned to
+    the latest run per (season, gameweek) first (otherwise the copy would move
+    gigabytes of unread draws), then rebuilt from the model's own DDL, and its
+    index recreated.
+
+    The freed pages only return to the filesystem after a ``VACUUM``, which is
+    deliberately not done here: it rewrites the whole file and needs as much
+    free disk again, which is not something to do silently on every startup.
+
+    Idempotent: does nothing when the constraint is already gone, or when the
+    table does not exist (``create_all`` then builds the slim shape directly).
+    Returns True when the table was rebuilt.
+    """
+    inspector = inspect(engine)
+    if "projection_samples" not in inspector.get_table_names():
+        return False
+    names = {c["name"] for c in inspector.get_unique_constraints("projection_samples")}
+    if "uq_projection_sample" not in names:
+        return False
+
+    metadata = MetaData()
+    # Only so the foreign key resolves when compiling the DDL; never created.
+    Team.__table__.to_metadata(metadata)
+    Player.__table__.to_metadata(metadata)
+    tmp = ProjectionSample.__table__.to_metadata(metadata, name=_SAMPLES_TMP)
+    ddl = str(CreateTable(tmp).compile(engine))
+    columns = ", ".join(c.name for c in ProjectionSample.__table__.columns)
+
+    select_cols = ", ".join(f"p.{c.name}" for c in ProjectionSample.__table__.columns)
+    with engine.begin() as conn:
+        total = conn.execute(text("SELECT COUNT(*) FROM projection_samples")).scalar() or 0
+        # See migrate(): a leftover from an interrupted attempt must not wedge
+        # every later startup.
+        conn.execute(text(f"DROP TABLE IF EXISTS {_SAMPLES_TMP}"))
+        conn.execute(text(ddl))
+        # Copy only the latest run per (season, gameweek): far cheaper than
+        # deleting the superseded majority first and then copying the rest.
+        conn.execute(text(f"""
+            INSERT INTO {_SAMPLES_TMP} ({columns})
+            SELECT {select_cols}
+            FROM projection_samples AS p
+            JOIN (
+                SELECT season, gameweek, MAX(created_at) AS created_at
+                FROM projection_samples GROUP BY season, gameweek
+            ) AS l
+              ON l.season = p.season AND l.gameweek = p.gameweek
+             AND l.created_at = p.created_at
+        """))
+        kept = conn.execute(text(f"SELECT COUNT(*) FROM {_SAMPLES_TMP}")).scalar() or 0
+        pruned = total - kept
+        conn.execute(text("DROP TABLE projection_samples"))
+        conn.execute(text(f"ALTER TABLE {_SAMPLES_TMP} RENAME TO projection_samples"))
+        for index in ProjectionSample.__table__.indexes:
+            index.create(conn, checkfirst=True)
+    logger.info(
+        "projection_samples rebuilt without uq_projection_sample "
+        "(%s superseded rows pruned first); run VACUUM to reclaim the space",
+        pruned,
+    )
     return True

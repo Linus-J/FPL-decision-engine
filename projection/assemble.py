@@ -1465,20 +1465,28 @@ def _write_projection_samples(sample_rows: list[dict]) -> int:
     """Bulk-writes P-COV scenario draws (P3-1). One INSERT for the whole
     batch rather than per-row execute — a single gameweek's live projection
     run can be tens of thousands of rows (n_scenarios × players × fixtures).
-    Returns the attempted row count (not a DB-confirmed count — the
-    executemany-style bulk insert's result doesn't expose a reliable
-    ``rowcount`` across dialects; ``on_conflict_do_nothing`` means the true
-    written count could be lower on a re-run, which is fine here — this
-    return value is informational/logging only, not relied on for control
-    flow)."""
+    Returns the number of rows written (informational/logging only).
+
+    The same transaction then deletes every earlier run this one supersedes
+    for the same (season, gameweek) (2026-12-19): nothing reads them, and
+    keeping them grew the table by about 68 MB per run."""
+    from data.migrations import prune_superseded_projection_samples
+
     db = get_session()
     try:
         created_at = datetime.utcnow()
         for row in sample_rows:
             row["created_at"] = created_at
-        stmt = insert(ProjectionSample).on_conflict_do_nothing()
-        db.execute(stmt, sample_rows)
+        db.execute(insert(ProjectionSample), sample_rows)
+        pruned = prune_superseded_projection_samples(
+            db.connection(),
+            season=sample_rows[0]["season"],
+            gameweeks=sorted({int(r["gameweek"]) for r in sample_rows}),
+            created_at=created_at,
+        )
         db.commit()
+        if pruned:
+            logger.info("Pruned %d superseded projection_samples rows", pruned)
         return len(sample_rows)
     finally:
         db.close()

@@ -124,6 +124,20 @@ def init_db() -> None:
     _seed_data_checked_from_finished(added)
     _migrate_chip_comparison_unique()
     _drop_player_press_signals()
+    _slim_projection_samples()
+
+
+def _slim_projection_samples() -> None:
+    """Drop the 1 GB uniqueness index on ``projection_samples`` and prune
+    superseded runs (2026-12-19). See
+    ``data.migrations.rebuild_projection_samples_slim``.
+    """
+    from data.migrations import rebuild_projection_samples_slim
+
+    try:
+        rebuild_projection_samples_slim(engine)
+    except Exception as exc:  # noqa: BLE001 -- startup must never die on cleanup
+        logger.warning("projection_samples rebuild skipped: %s", exc)
 
 
 def _migrate_chip_comparison_unique() -> None:

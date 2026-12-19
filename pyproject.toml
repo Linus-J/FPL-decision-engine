@@ -4,9 +4,6 @@ version = "0.1.0"
 description = "Autonomous FPL manager bot for 2026/27 season"
 requires-python = ">=3.12"
 dependencies = [
-    # FPL & football data
-    "fpl>=0.6.35",
-    # understat lib is incompatible with aiohttp>=3.9; native scraper used instead
     # HTTP & scraping
     "httpx>=0.27.0",
     "aiohttp>=3.9.0",
@@ -16,8 +13,9 @@ dependencies = [
     "pandas>=2.2.0",
     "numpy>=2.0.0",
     "scikit-learn>=1.4.0",
-    # Optimisation
-    "PuLP>=2.8.0",
+    # Optimisation. <4: PuLP 4.0 removes PULP_CBC_CMD and direct LpVariable
+    # construction, both used throughout optimiser/ (2026-12-19).
+    "PuLP>=2.8.0,<4",
     # Database
     "SQLAlchemy>=2.0.0",
     # Config & validation
@@ -25,13 +23,7 @@ dependencies = [
     "pydantic-settings>=2.3.0",
     "python-dotenv>=1.0.0",
     "PyYAML>=6.0.0",
-    # Scheduling
-    "APScheduler>=3.10.0",
-    # Alerts
-    "python-telegram-bot>=21.0.0",
-    # Utilities
-    "tenacity>=8.3.0",
-    "rich>=13.7.0",
+    # Plotting (scripts/plot_analysis.py)
     "matplotlib>=3.10.9",
     "seaborn>=0.13.2",
     # Dashboard
