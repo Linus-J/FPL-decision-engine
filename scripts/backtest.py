@@ -235,6 +235,10 @@ def _build_gw_projections(
         match_odds, defcon_events, defcon_field_shares,
         n_scenarios=n_scenarios, seed=seed,
         season=season, sample_sink=sample_sink,
+        # Explicit (2026-12-19): the closed-form means are the live default.
+        # Headlines recorded before that date used raw 150-draw MC means and
+        # are not like-for-like with runs after it.
+        closed_form_means=True,
     )
     if proj.empty:
         return proj

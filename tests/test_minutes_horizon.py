@@ -162,6 +162,7 @@ def test_start_probability_is_not_flat_across_the_horizon(hermetic):
     """The acceptance gate. Three horizon gameweeks with 3, 7 and 14 rest days
     must not produce one repeated start_probability."""
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_played(), all_stats=_horizon_fixtures(),
         minutes_model=_RestSensitiveModel(),
         target_gw=TARGET_GW, horizon=HORIZON, match_odds=_match_odds(),
@@ -183,6 +184,7 @@ def test_the_horizon_reads_its_own_gameweeks_congestion(hermetic):
     """Not merely 'varies' — each gameweek's value must be the one the calendar
     gives THAT gameweek. The probe model makes P(60+) == rest/14 exactly."""
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_played(), all_stats=_horizon_fixtures(),
         minutes_model=_RestSensitiveModel(),
         target_gw=TARGET_GW, horizon=HORIZON, match_odds=_match_odds(),
@@ -346,6 +348,7 @@ def test_a_double_gameweek_still_combines_to_p_at_least_one(hermetic):
          "over25_prob": 0.5},
     ])
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_played(), all_stats=_dgw_fixtures(),
         minutes_model=_RestSensitiveModel(),
         target_gw=TARGET_GW, horizon=1, match_odds=odds,
@@ -409,6 +412,7 @@ def test_a_player_missing_from_current_availability_keeps_the_asof_flag(hermetic
 
 def test_assemble_passes_current_availability_through(hermetic):
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_flagged_doubtful_last_deadline(), all_stats=_horizon_fixtures(),
         minutes_model=_RestSensitiveModel(),
         target_gw=TARGET_GW, horizon=1, match_odds=_match_odds(),

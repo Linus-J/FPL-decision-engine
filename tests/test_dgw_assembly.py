@@ -112,6 +112,7 @@ def _patch_minutes_and_sampling(monkeypatch):
 def test_dgw_player_gets_both_fixtures_summed_into_one_row(monkeypatch):
     _patch_minutes_and_sampling(monkeypatch)
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats_dgw(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds_dgw(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -141,6 +142,7 @@ def test_dgw_player_start_probability_is_p_at_least_one(monkeypatch):
     )
     monkeypatch.setattr(assemble, "sample_fixture", _fake_sample_fixture)
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats_dgw(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds_dgw(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -155,6 +157,7 @@ def test_dgw_player_persists_disjoint_scenario_ranges_per_fixture(session, monke
     _patch_minutes_and_sampling(monkeypatch)
     n_scenarios = 4
     assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats_dgw(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds_dgw(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -174,6 +177,7 @@ def test_single_gameweek_player_unaffected(monkeypatch):
     identical to the pre-fix single-fixture behaviour."""
     _patch_minutes_and_sampling(monkeypatch)
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats_dgw(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds_dgw(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -202,6 +206,7 @@ def _run(monkeypatch, bands=None):
     )
     monkeypatch.setattr(assemble, "sample_fixture", _fake_sample_fixture)
     return assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats_dgw(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds_dgw(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},

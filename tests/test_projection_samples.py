@@ -96,6 +96,7 @@ def _assemble_with(assemble_module, monkeypatch, **kwargs):
     monkeypatch.setattr(assemble_module, "sample_fixture", fake_sample_fixture)
 
     return assemble_module.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -151,6 +152,7 @@ def test_persist_samples_writes_disjoint_scenario_ranges_per_fixture(session, mo
     monkeypatch.setattr(assemble, "sample_fixture", fake_sample_fixture)
 
     out = assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -186,6 +188,7 @@ def test_persist_samples_off_by_default_writes_nothing(session, monkeypatch):
         },
     )
     assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
         history=_history(), all_stats=_all_stats(), minutes_model=None,
         target_gw=2, horizon=1, match_odds=_match_odds(),
         defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
@@ -197,6 +200,7 @@ def test_persist_samples_off_by_default_writes_nothing(session, monkeypatch):
 def test_persist_samples_requires_season():
     with pytest.raises(ValueError, match="season"):
         assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
             history=_history(), all_stats=_all_stats(), minutes_model=None,
             target_gw=2, horizon=1, match_odds=_match_odds(),
             defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},

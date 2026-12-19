@@ -41,6 +41,8 @@ from projection import bonus as bonus_mod
 from projection import clean_sheets, defcon, goals, saves
 from projection.assists import ASSIST_FRACTION, expected_assist_points
 from projection.covariance import sample_team_goals, split_multinomial
+from projection.expected_points import CAMEO_MINUTES_FRAC as _CAMEO_MINUTES_FRAC
+from projection.expected_points import expected_fixture_points
 from projection.minutes_model import predict_minutes_bands_by_gameweek
 from projection.team_goals import (
     NEUTRAL_LAMBDA_AWAY,
@@ -56,7 +58,9 @@ DEFAULT_N_SCENARIOS = 150
 # Average fraction of 90 minutes a "1-59" cameo appearance represents — used
 # only to scale a scenario's attacking-output share for a sub, not to award
 # FPL points (those are exact from the band, not this approximation).
-CAMEO_MINUTES_FRAC = 0.33
+# Owned by expected_points (which cannot import this module) so the
+# sampler and the closed form share one value.
+CAMEO_MINUTES_FRAC = _CAMEO_MINUTES_FRAC
 
 _GK_POSITIONS = {"GK", "GKP"}
 _DEF_CBIT_FIELDS = ("clearances", "blocks", "interceptions", "tackles")
@@ -204,15 +208,21 @@ def sample_fixture(
     lam_away: float,
     n_scenarios: int,
     defcon_field_shares: Mapping[str, Mapping[str, float]],
+    bonus_out: dict[int, np.ndarray] | None = None,
 ) -> dict[int, np.ndarray]:
     """N MC scenarios for one fixture, both teams jointly (bonus is a
     fixture-relative rank across everyone on the pitch). Returns
     ``{player_id: points_samples}`` (shape ``(n_scenarios,)``) for every
-    player in ``home_players``/``away_players``."""
+    player in ``home_players``/``away_players``.
+
+    ``bonus_out`` (2026-12-19), when given, is filled with each player's bonus
+    draws, the one component ``expected_points`` cannot compute in closed form.
+    """
     all_ids = (
         [int(p["player_id"]) for p in home_players] + [int(p["player_id"]) for p in away_players]
     )
     out = {pid: np.empty(n_scenarios, dtype=float) for pid in all_ids}
+    bonus = {pid: np.zeros(n_scenarios, dtype=float) for pid in all_ids}
 
     for s in range(n_scenarios):
         conceded_home = sample_team_goals(rng, lam_away)  # home concedes away's goals
@@ -238,7 +248,11 @@ def sample_fixture(
             out[pid][s] = pts + bonus_by_pid.get(pid, 0)
         for pid, pts in away_pts.items():
             out[pid][s] = pts + bonus_by_pid.get(pid, 0)
+        for pid, b in bonus_by_pid.items():
+            bonus[pid][s] = b
 
+    if bonus_out is not None:
+        bonus_out.update(bonus)
     return out
 
 
@@ -1001,6 +1015,7 @@ def assemble_gw_projections(
     strength_rel: Mapping[int, Mapping[str, float]] | None = None,
     prior_rates: pd.DataFrame | None = None,
     current_availability: pd.DataFrame | None = None,
+    closed_form_means: bool = True,
 ) -> pd.DataFrame:
     """P10: replaces ``points_model.predict_batch`` as ``_build_gw_projections``'s
     xPts source. ``all_stats`` (unfiltered, ALL gameweeks) supplies fixture
@@ -1046,7 +1061,19 @@ def assemble_gw_projections(
     have not priced. Odds always win where they exist. Omitting it (or passing
     an empty mapping) falls back to the league-average fixture, which is the
     old behaviour except that the constants are now the calibrated league
-    means rather than values 0.25 goals a game below them."""
+    means rather than values 0.25 goals a game below them.
+
+    ``closed_form_means`` (2026-12-19, default on): ``xpts``/``xpts_mean``
+    come from ``expected_points.expected_fixture_points`` plus the scenarios'
+    mean bonus, instead of the raw mean of ``n_scenarios`` draws. Same
+    expectation, about a fifth of the seed-to-seed noise at 150 scenarios.
+    The per-scenario draws are then shifted by a constant per player so their
+    mean equals that value: the chip, joint-risk and site-export readers of
+    ``projection_samples`` see the same mean the XI was chosen on, while the
+    variance, quantile spread and teammate covariance are exactly unchanged.
+    A shifted draw can sit a few hundredths off a whole number (even just
+    below zero); nothing reads them as integers. The closed form uses its own
+    RNG stream, so the unshifted draws match the flag-off path exactly."""
     if history.empty:
         return pd.DataFrame()
     if (persist_samples or sample_sink is not None) and not season:
@@ -1063,6 +1090,10 @@ def assemble_gw_projections(
         prior_rates=prior_rates,
     )
     rng = np.random.default_rng(seed)
+    # Separate stream for the closed-form means' teammate-band draws, so the
+    # scenario draws (and everything persisted from them) do not depend on
+    # whether closed_form_means is on.
+    band_rng = np.random.default_rng([seed, 1])
     target_gws = list(range(target_gw, target_gw + horizon))
     # A8: keyed on (player_id, gameweek). This used to be a single
     # dict[player_id -> bands] read unchanged on every iteration of the loop
@@ -1166,10 +1197,27 @@ def assemble_gw_projections(
             if not home_players and not away_players:
                 continue
 
-            samples = sample_fixture(
-                rng, home_players, away_players, lam_home, lam_away,
-                n_scenarios, defcon_field_shares,
-            )
+            if closed_form_means:
+                bonus_draws: dict[int, np.ndarray] = {}
+                samples = sample_fixture(
+                    rng, home_players, away_players, lam_home, lam_away,
+                    n_scenarios, defcon_field_shares, bonus_out=bonus_draws,
+                )
+                exact = expected_fixture_points(
+                    band_rng, home_players, away_players, lam_home, lam_away,
+                )
+                means = {
+                    pid: exact[pid] + float(bonus_draws[pid].mean()) for pid in samples
+                }
+                samples = {
+                    pid: arr + (means[pid] - float(arr.mean())) for pid, arr in samples.items()
+                }
+            else:
+                samples = sample_fixture(
+                    rng, home_players, away_players, lam_home, lam_away,
+                    n_scenarios, defcon_field_shares,
+                )
+                means = {pid: float(arr.mean()) for pid, arr in samples.items()}
             # P(clean sheet) per side, in CLOSED FORM (2026-08-16).
             # sample_team_goals draws Poisson(λ), so P(concede 0) is exactly
             # exp(-λ_opponent) — no need to reduce the scenarios, and no
@@ -1187,7 +1235,7 @@ def assemble_gw_projections(
             home_id_set = {int(p["player_id"]) for p in home_players}
 
             for pid, arr in samples.items():
-                mean = float(arr.mean())
+                mean = means[pid]
                 var = float(arr.var(ddof=1)) if n_scenarios > 1 else 0.0
                 band = bands.get(pid, (0.5, 0.0, 0.5))
                 p0, p2 = float(band[0]), float(band[2])
