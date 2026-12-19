@@ -35,6 +35,7 @@ as league-average — which is what a shrinkage-to-zero prior would wrongly impl
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -317,3 +318,61 @@ def fit_from_database(half_life_gws: float = DEFAULT_HALF_LIFE_GWS) -> DixonCole
         logger.warning("Dixon-Coles: no reconstructable match results; falling back")
         return None
     return fit_dixon_coles(matches, half_life_gws=half_life_gws)
+
+
+def unpriced_lambda_resolver(
+    season: str, half_life_gws: float = DEFAULT_HALF_LIFE_GWS,
+) -> Callable[[int, int], tuple[float, float]] | None:
+    """``(home_team_id, away_team_id) -> (lambda_home, lambda_away)`` from a
+    Dixon-Coles fit, or ``None`` when the published-strength model should be
+    used instead (2026-12-19).
+
+    The rule is the one cold start already applied at GW1, now applied all
+    season: use Dixon-Coles unless FPL has published THIS season's strength
+    ratings. Until 2026-12-19 the in-season path skipped this check and always
+    used the published model, which with FPL's ratings still at zero meant
+    running every unpriced fixture on LAST season's ratings. Measured on
+    2026-27 (GW1-17, 163 fixtures, each GW's fit using only results before
+    it), MAE against odds-implied lambda was 0.205 for Dixon-Coles against
+    0.281 for last season's ratings, and 0.173 against 0.277 from GW8 on.
+
+    The fit includes the current season's played matches, so it updates week
+    by week as results come in.
+    """
+    try:
+        if has_published_strength(season):
+            return None
+        fit = fit_from_database(half_life_gws=half_life_gws)
+        codes = team_codes(season) if fit is not None else {}
+    except Exception as exc:  # noqa: BLE001 -- a failed fit falls back, never kills the run
+        logger.warning("Dixon-Coles fallback unavailable (%s); using published strength", exc)
+        return None
+    if fit is None:
+        return None
+    if not codes:
+        # Without this season's id -> code map every team would silently take
+        # the promoted-team prior, i.e. every fixture would look the same.
+        logger.warning("Dixon-Coles: no team codes for %s; using published strength", season)
+        return None
+    logger.info(
+        "Unpriced fixtures: Dixon-Coles fitted on %d matches (%d teams) -- "
+        "this season's strength ratings are not published",
+        fit.n_matches, len(fit.teams_fitted),
+    )
+
+    warned: set[int] = set()
+
+    def code_of(team_id: int) -> int | None:
+        code = codes.get(int(team_id))
+        if code is None and int(team_id) not in warned:
+            warned.add(int(team_id))
+            logger.warning(
+                "Dixon-Coles: team id %s has no code for %s; using the promoted-team prior",
+                team_id, season,
+            )
+        return code
+
+    def resolve(home_team_id: int, away_team_id: int) -> tuple[float, float]:
+        return fit.lambdas(code_of(home_team_id), code_of(away_team_id))
+
+    return resolve

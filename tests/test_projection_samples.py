@@ -206,3 +206,56 @@ def test_persist_samples_requires_season():
             defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
             persist_samples=True,
         )
+
+
+def _assemble_capturing_lambdas(monkeypatch, match_odds, **kwargs):
+    """Runs the assembly with sampling stubbed out, returning the
+    (lam_home, lam_away) handed to sample_fixture for each fixture."""
+    monkeypatch.setattr(
+        assemble, "predict_minutes_bands_by_gameweek",
+        _by_gameweek(dict.fromkeys(range(1, 7), (0.0, 0.0, 1.0))),
+    )
+    seen = []
+
+    def fake_sample_fixture(rng, home_players, away_players, lam_home, lam_away, n, shares):
+        seen.append((lam_home, lam_away))
+        ids = [p["player_id"] for p in home_players] + [p["player_id"] for p in away_players]
+        return {pid: np.zeros(n) for pid in ids}
+
+    monkeypatch.setattr(assemble, "sample_fixture", fake_sample_fixture)
+    assemble.assemble_gw_projections(
+        closed_form_means=False,  # sample_fixture is stubbed: test the wiring, not the estimator
+        history=_history(), all_stats=_all_stats(), minutes_model=None,
+        target_gw=2, horizon=1, match_odds=match_odds,
+        defcon_events=pd.DataFrame(), defcon_field_shares={"DEF": {}, "MID_FWD": {}},
+        n_scenarios=2, seed=1, **kwargs,
+    )
+    return seen
+
+
+def test_unpriced_lambdas_resolves_unpriced_fixtures_and_beats_strength(monkeypatch):
+    """2026-12-19: the Dixon-Coles resolver takes precedence over the
+    published-strength model for fixtures the bookmakers have not priced."""
+    calls = []
+
+    def resolver(home, away):
+        calls.append((home, away))
+        return (2.2, 0.7)
+
+    seen = _assemble_capturing_lambdas(
+        monkeypatch, match_odds=_match_odds().iloc[:0],
+        unpriced_lambdas=resolver,
+        strength_rel={10: {"strength_attack_home": 1.2}, 20: {}},
+    )
+    assert sorted(calls) == [(10, 20), (30, 40)]
+    assert seen == [(2.2, 0.7), (2.2, 0.7)]
+
+
+def test_odds_still_win_over_unpriced_lambdas(monkeypatch):
+    def resolver(home, away):
+        raise AssertionError(f"priced fixture {home}-{away} must not hit the fallback")
+
+    seen = _assemble_capturing_lambdas(
+        monkeypatch, match_odds=_match_odds(), unpriced_lambdas=resolver,
+    )
+    assert len(seen) == 2

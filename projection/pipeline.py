@@ -12,6 +12,7 @@ from data.overrides import load_start_probability_caps
 from optimiser.rotation_risk import apply_rotation_risk
 from projection import assemble
 from projection.cold_start import cold_start_projections, prior_season_of
+from projection.dixon_coles import unpriced_lambda_resolver
 from projection.minutes_model import UNAVAILABLE_STATUSES
 from projection.minutes_model import _build_features as _minutes_features
 from projection.minutes_model import train as train_minutes
@@ -377,6 +378,9 @@ def run_projections(
         # §2: fixture differentiation past the priced window. Odds cover the
         # next week or two; this horizon runs to five.
         strength_rel=assemble.load_team_strength_rel(season),
+        # ...and where FPL has not published this season's ratings (all of
+        # 2026-27 so far), a Dixon-Coles fit on results replaces them.
+        unpriced_lambdas=unpriced_lambda_resolver(season),
         # §20 follow-up: early in a season a rolling rate rests on one or two
         # matches. Lean on last season's per-match rates until this one has
         # enough of its own to speak for itself.

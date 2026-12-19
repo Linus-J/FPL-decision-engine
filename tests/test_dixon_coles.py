@@ -152,3 +152,58 @@ def test_recent_results_outweigh_old_ones():
                      "away_code": 200, "home_goals": 0, "away_goals": 5})
     fit = fit_dixon_coles(pd.DataFrame(rows), half_life_gws=20.0)
     assert fit.attack[200] > fit.attack[100]
+
+
+# --- unpriced_lambda_resolver (2026-12-19): the in-season fallback ----------
+
+def test_resolver_is_none_once_this_season_has_published_strength(monkeypatch):
+    from projection import dixon_coles as dc
+
+    monkeypatch.setattr(dc, "has_published_strength", lambda season: True)
+    monkeypatch.setattr(dc, "fit_from_database", lambda **_: pytest.fail("must not fit"))
+    assert dc.unpriced_lambda_resolver("2026-27") is None
+
+
+def test_resolver_maps_this_seasons_team_ids_through_codes(monkeypatch):
+    from projection import dixon_coles as dc
+
+    fit = fit_dixon_coles(_synthetic_matches())
+    monkeypatch.setattr(dc, "has_published_strength", lambda season: False)
+    monkeypatch.setattr(dc, "fit_from_database", lambda **_: fit)
+    # This season's FPL ids 1 and 6 are the strongest and weakest codes.
+    monkeypatch.setattr(dc, "team_codes", lambda season: {1: 101, 6: 105})
+
+    resolve = dc.unpriced_lambda_resolver("2026-27")
+    assert resolve is not None
+    assert resolve(1, 6) == fit.lambdas(101, 105)
+    lam_home, lam_away = resolve(1, 6)
+    assert lam_home > lam_away
+
+
+def test_resolver_is_none_without_history(monkeypatch):
+    from projection import dixon_coles as dc
+
+    monkeypatch.setattr(dc, "has_published_strength", lambda season: False)
+    monkeypatch.setattr(dc, "fit_from_database", lambda **_: None)
+    assert dc.unpriced_lambda_resolver("2026-27") is None
+
+
+def test_resolver_falls_back_when_the_fit_raises(monkeypatch):
+    from projection import dixon_coles as dc
+
+    def boom(**_):
+        raise RuntimeError("db locked")
+
+    monkeypatch.setattr(dc, "has_published_strength", lambda season: False)
+    monkeypatch.setattr(dc, "fit_from_database", boom)
+    assert dc.unpriced_lambda_resolver("2026-27") is None
+
+
+def test_resolver_falls_back_without_team_codes(monkeypatch):
+    """No id -> code map would give every team the promoted prior."""
+    from projection import dixon_coles as dc
+
+    monkeypatch.setattr(dc, "has_published_strength", lambda season: False)
+    monkeypatch.setattr(dc, "fit_from_database", lambda **_: fit_dixon_coles(_synthetic_matches()))
+    monkeypatch.setattr(dc, "team_codes", lambda season: {})
+    assert dc.unpriced_lambda_resolver("2026-27") is None

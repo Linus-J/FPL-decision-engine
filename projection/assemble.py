@@ -24,7 +24,7 @@ and `compute_defcon_field_shares`'s inner math are pure given their inputs.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 import numpy as np
@@ -1015,6 +1015,7 @@ def assemble_gw_projections(
     strength_rel: Mapping[int, Mapping[str, float]] | None = None,
     prior_rates: pd.DataFrame | None = None,
     current_availability: pd.DataFrame | None = None,
+    unpriced_lambdas: Callable[[int, int], tuple[float, float]] | None = None,
     closed_form_means: bool = True,
 ) -> pd.DataFrame:
     """P10: replaces ``points_model.predict_batch`` as ``_build_gw_projections``'s
@@ -1062,6 +1063,12 @@ def assemble_gw_projections(
     an empty mapping) falls back to the league-average fixture, which is the
     old behaviour except that the constants are now the calibrated league
     means rather than values 0.25 goals a game below them.
+
+    ``unpriced_lambdas`` (2026-12-19, optional): ``(home_team_id,
+    away_team_id) -> (lambda_home, lambda_away)`` for unpriced fixtures, taking
+    precedence over ``strength_rel``. The live pipeline passes a Dixon-Coles
+    fit whenever FPL has not published this season's strengths (see
+    ``dixon_coles.unpriced_lambda_resolver``).
 
     ``closed_form_means`` (2026-12-19, default on): ``xpts``/``xpts_mean``
     come from ``expected_points.expected_fixture_points`` plus the scenarios'
@@ -1181,7 +1188,9 @@ def assemble_gw_projections(
                 # are only ever consulted where the market is silent.
                 h = strength_rel.get(home_team)
                 a = strength_rel.get(away_team)
-                if h is None and a is None:
+                if unpriced_lambdas is not None:
+                    lam_home, lam_away = unpriced_lambdas(int(home_team), int(away_team))
+                elif h is None and a is None:
                     lam_home, lam_away = NEUTRAL_LAMBDA_HOME, NEUTRAL_LAMBDA_AWAY
                 else:
                     h, a = h or {}, a or {}
