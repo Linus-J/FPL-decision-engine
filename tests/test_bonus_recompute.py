@@ -95,6 +95,35 @@ def test_dgw_player_gets_a_row_per_match(session):
     assert {r.game_id for r in p1_rows} == {"g1", "g2"}
 
 
+
+def _seed_fpl_saved(s, pid, gw, saved, opponent=2):
+    from data.models import PlayerGameweekStats
+    s.add(PlayerGameweekStats(player_id=pid, season="2025-26", gameweek=gw,
+                              opponent_team_id=opponent, penalties_saved=saved))
+    s.commit()
+
+
+def test_fpl_penalties_saved_fills_the_bps_rescore(session):
+    """2026-12-19: FBref carries no saved penalties, FPL does."""
+    gk = {"position": "GKP", "minutes": 90, "penalties_saved": 0}
+    _seed_match(session, "g1", 5, {4: gk, 1: _FWD_BRACE})
+    _seed_fpl_saved(session, 4, 5, 1)
+
+    by_game, _ = br.load_events_grouped(session, "2025-26")
+    assert by_game["g1"][4]["penalties_saved"] == 1
+    assert by_game["g1"][1]["penalties_saved"] in (0, None)
+
+
+def test_fpl_penalties_saved_not_placed_inside_a_double_gameweek(session):
+    gk = {"position": "GKP", "minutes": 90, "penalties_saved": 0}
+    _seed_match(session, "g1", 5, {4: gk})
+    _seed_match(session, "g2", 5, {4: gk})
+    _seed_fpl_saved(session, 4, 5, 1)
+
+    by_game, _ = br.load_events_grouped(session, "2025-26")
+    assert by_game["g1"][4]["penalties_saved"] == 0
+    assert by_game["g2"][4]["penalties_saved"] == 0
+
 # --- old-rules sanity harness -----------------------------------------------
 def test_oldrules_reproduction_perfect_agreement():
     events = {"g1": {1: _FWD_BRACE, 2: _MID_GA, 3: _DEF_CS}}

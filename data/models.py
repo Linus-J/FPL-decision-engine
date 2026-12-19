@@ -273,6 +273,13 @@ class PlayerGameweekStats(Base):
     recoveries: Mapped[int | None] = mapped_column(Integer, nullable=True)
     defensive_contribution: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # FPL's per-fixture penalty counts (2026-12-19). NULL when FPL did not
+    # supply them. Missed penalties floor the attempt count Opta npxG needs
+    # (projection/assemble.py::load_penalty_attempts), and saved penalties
+    # fill the BPS re-score, where FBref's free tables carry none.
+    penalties_missed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    penalties_saved: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     player: Mapped["Player"] = relationship("Player", back_populates="gw_stats")
 
 

@@ -581,6 +581,11 @@ _DEFCON_HISTORY_FIELDS = (
     "tackles", "clearances_blocks_interceptions", "recoveries", "defensive_contribution",
 )
 
+# Penalty counts (2026-12-19), NULL-preserving for the same reason: the
+# penalty-attempt reader must tell "FPL said nothing" from "none missed".
+_PENALTY_HISTORY_FIELDS = ("penalties_missed", "penalties_saved")
+_NULLABLE_COUNT_FIELDS = _DEFCON_HISTORY_FIELDS + _PENALTY_HISTORY_FIELDS
+
 
 # Never NULL. SQLite does not treat two NULLs as equal for uniqueness, so a
 # NULL ``opponent_team_id`` makes ``on_conflict_do_update`` match nothing and
@@ -629,7 +634,7 @@ def _history_rows(history: list[dict]) -> dict[tuple[int, int], dict]:
             acc["fpl_fixture_id"] = None
             acc["expected_goals"] = None
             acc["expected_assists"] = None
-            for field in _DEFCON_HISTORY_FIELDS:
+            for field in _NULLABLE_COUNT_FIELDS:
                 acc[field] = None
             by_key[key] = acc
         for field in _SUM_HISTORY_FIELDS:
@@ -648,7 +653,7 @@ def _history_rows(history: list[dict]) -> dict[tuple[int, int], dict]:
                 acc[field] = (acc[field] or 0.0) + float(raw)
         # Same NULL-vs-0 rule: the DefCon read path falls back to the scraped
         # match events wherever FPL sent nothing.
-        for field in _DEFCON_HISTORY_FIELDS:
+        for field in _NULLABLE_COUNT_FIELDS:
             raw = entry.get(field)
             if raw is not None:
                 acc[field] = (acc[field] or 0) + int(raw)

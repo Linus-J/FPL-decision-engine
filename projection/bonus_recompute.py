@@ -17,11 +17,12 @@ import logging
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 
+from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from config.strategy import BPS_WEIGHTS, BPS_WEIGHTS_2526, BPSWeights
-from data.models import PlayerMatchEvents, RecomputedBonus
+from data.models import PlayerGameweekStats, PlayerMatchEvents, RecomputedBonus
 from projection.bps_sim import award_bonus, compute_player_bps
 
 logger = logging.getLogger(__name__)
@@ -71,16 +72,7 @@ def recompute_season(
     Idempotent: re-running overwrites the recompute for a match (weights may
     have changed) via ``on_conflict_do_update``.
     """
-    rows = (
-        session.query(PlayerMatchEvents)
-        .filter(PlayerMatchEvents.season == season)
-        .all()
-    )
-    by_game: dict[str, dict[int, Mapping]] = defaultdict(dict)
-    gw_of: dict[str, int | None] = {}
-    for r in rows:
-        by_game[r.game_id][r.player_id] = event_to_mapping(r)
-        gw_of[r.game_id] = r.gameweek
+    by_game, gw_of = load_events_grouped(session, season)
 
     written = 0
     for game_id, events_by_player in by_game.items():
@@ -195,18 +187,54 @@ def load_events_grouped(
     session: Session, season: str
 ) -> tuple[dict[str, dict[int, dict]], dict[str, int | None]]:
     """DB helper for the sanity harness: ``player_match_events`` for a season as
-    ``{game_id: {player_id: event_mapping}}`` plus each match's gameweek."""
+    ``{game_id: {player_id: event_mapping}}`` plus each match's gameweek.
+
+    Shared by ``recompute_season``. ``penalties_saved`` is filled from FPL's
+    own per-fixture count (2026-12-19): FBref's free tables carry none, so it
+    was 0 on every row and no keeper ever earned the save's BPS. Filled only
+    where the player has a single match that gameweek, since FPL's row cannot
+    be placed within a double gameweek without a kickoff to match on.
+    """
     rows = (
         session.query(PlayerMatchEvents)
         .filter(PlayerMatchEvents.season == season)
         .all()
     )
+    fpl_saved = _fpl_penalties_saved(session, season)
+    matches_in_gw: dict[tuple[int, int | None], int] = defaultdict(int)
+    for r in rows:
+        matches_in_gw[(r.player_id, r.gameweek)] += 1
+
     by_game: dict[str, dict[int, dict]] = defaultdict(dict)
     gw_of: dict[str, int | None] = {}
     for r in rows:
-        by_game[r.game_id][r.player_id] = event_to_mapping(r)
+        ev = event_to_mapping(r)
+        saved = fpl_saved.get((r.player_id, r.gameweek))
+        single_match = matches_in_gw[(r.player_id, r.gameweek)] == 1
+        if saved and not ev.get("penalties_saved") and single_match:
+            ev["penalties_saved"] = saved
+        by_game[r.game_id][r.player_id] = ev
         gw_of[r.game_id] = r.gameweek
     return dict(by_game), gw_of
+
+
+def _fpl_penalties_saved(session: Session, season: str) -> dict[tuple[int, int], int]:
+    """``{(player_id, gameweek): penalties saved}`` from ``player_gw_stats``,
+    non-zero entries only."""
+    rows = (
+        session.query(
+            PlayerGameweekStats.player_id,
+            PlayerGameweekStats.gameweek,
+            func.sum(PlayerGameweekStats.penalties_saved),
+        )
+        .filter(
+            PlayerGameweekStats.season == season,
+            PlayerGameweekStats.penalties_saved > 0,
+        )
+        .group_by(PlayerGameweekStats.player_id, PlayerGameweekStats.gameweek)
+        .all()
+    )
+    return {(int(p), int(g)): int(n) for p, g, n in rows}
 
 
 def synthesize_game_id(season: str, gameweek: int, home: str, away: str) -> str:

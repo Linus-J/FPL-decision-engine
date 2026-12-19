@@ -29,8 +29,10 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
+from pandas.errors import DatabaseError
 from sqlalchemy import text
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import OperationalError
 
 from config.strategy import DATA_SOURCES, DEFCON, HISTORICAL_CLOSING_ODDS_IN_MODEL, SCORING
 from data.db import get_session
@@ -477,6 +479,12 @@ def load_penalty_attempts(season: str) -> pd.DataFrame:
     where it exists. FBref's per-match ``PKatt`` otherwise (larger of the two
     where both do). A (player, gw)
     in neither is absent, which ``apply_opta_xg`` reads as no penalty.
+
+    FPL's own ``penalties_missed`` (2026-12-19) is a floor on attempts: a
+    player who missed one took one, whatever the scraped sources say. It
+    cannot count scored penalties, which FPL does not break out, so FBref
+    stays the primary source; this only stops a failed scrape from erasing
+    a known attempt.
     """
     db = get_session()
     try:
@@ -496,12 +504,26 @@ def load_penalty_attempts(season: str) -> pd.DataFrame:
             ),
             db.bind, params={"s": season},
         )
+        try:
+            fpl_missed = pd.read_sql(
+                text(
+                    "SELECT player_id, gameweek, SUM(penalties_missed) AS pens "
+                    "FROM player_gw_stats WHERE season = :s AND penalties_missed > 0 "
+                    "GROUP BY player_id, gameweek"
+                ),
+                db.bind, params={"s": season},
+            )
+        except (OperationalError, DatabaseError) as exc:
+            # A database init_db() has not migrated since the column was
+            # added (2026-12-19). The floor is a safety net, not a source.
+            logger.warning("FPL penalties_missed unavailable, floor skipped: %s", exc)
+            fpl_missed = pd.DataFrame(columns=["player_id", "gameweek", "pens"])
     finally:
         db.close()
     # Where both exist, the larger count. They agreed on 2456 of 2457 overlapping
     # player-GWs in 2026-27; the one miss was an Understat row of all zeros
     # (a match it never priced) against FBref's one attempt.
-    both = pd.concat([us, fb], ignore_index=True)
+    both = pd.concat([us, fb, fpl_missed], ignore_index=True)
     return both.groupby(["player_id", "gameweek"], as_index=False)["pens"].max()
 
 

@@ -82,6 +82,16 @@ def test_history_rows_carry_fpl_defcon_counts_and_keep_null_when_absent():
     assert rows[(6, 9)]["tackles"] is None  # FPL said nothing: not zero
 
 
+def test_history_rows_carry_fpl_penalty_counts_and_keep_null_when_absent():
+    rows = _history_rows([
+        {"round": 5, "opponent_team": 3, "penalties_missed": 1, "penalties_saved": 0},
+        {"round": 6, "opponent_team": 9},
+    ])
+    assert rows[(5, 3)]["penalties_missed"] == 1
+    assert rows[(5, 3)]["penalties_saved"] == 0  # a real zero
+    assert rows[(6, 9)]["penalties_saved"] is None  # FPL said nothing
+
+
 # --- FBref penalty attempts -------------------------------------------------
 
 def test_fbref_records_penalty_attempts_including_a_real_zero():
@@ -324,7 +334,45 @@ def test_the_larger_penalty_count_wins_when_sources_disagree(monkeypatch):
     frames = iter([
         pd.DataFrame({"player_id": [1, 2], "gameweek": [8, 8], "pens": [0.0, 1.0]}),  # Understat
         pd.DataFrame({"player_id": [1, 3], "gameweek": [8, 8], "pens": [1.0, 2.0]}),  # FBref
+        pd.DataFrame({"player_id": [], "gameweek": [], "pens": []}),  # FPL missed
     ])
     monkeypatch.setattr(a.pd, "read_sql", lambda *args, **kw: next(frames))
     got = a.load_penalty_attempts("s").set_index("player_id")["pens"].to_dict()
     assert got == {1: 1.0, 2: 1.0, 3: 2.0}
+
+
+def test_fpl_missed_penalties_floor_the_attempt_count(monkeypatch):
+    """2026-12-19: a failed scrape must not erase an attempt FPL recorded
+    as missed; and FPL's count never lowers a larger scraped one."""
+    import projection.assemble as a
+
+    frames = iter([
+        pd.DataFrame({"player_id": [], "gameweek": [], "pens": []}),  # Understat (offline)
+        pd.DataFrame({"player_id": [3], "gameweek": [8], "pens": [2.0]}),  # FBref
+        pd.DataFrame({"player_id": [3, 4], "gameweek": [8, 9], "pens": [1.0, 1.0]}),  # FPL
+    ])
+    monkeypatch.setattr(a.pd, "read_sql", lambda *args, **kw: next(frames))
+    got = a.load_penalty_attempts("s").set_index("player_id")["pens"].to_dict()
+    assert got == {3: 2.0, 4: 1.0}
+
+
+def test_penalty_floor_survives_a_database_without_the_column(monkeypatch):
+    """A DB init_db() has not migrated must not crash the projection."""
+    from sqlalchemy.exc import OperationalError
+
+    import projection.assemble as a
+
+    frames = iter([
+        pd.DataFrame({"player_id": [1], "gameweek": [8], "pens": [1.0]}),
+        pd.DataFrame({"player_id": [], "gameweek": [], "pens": []}),
+    ])
+
+    def read_sql(*args, **kw):
+        try:
+            return next(frames)
+        except StopIteration:
+            raise OperationalError("SELECT", {}, Exception("no such column")) from None
+
+    monkeypatch.setattr(a.pd, "read_sql", read_sql)
+    got = a.load_penalty_attempts("s").set_index("player_id")["pens"].to_dict()
+    assert got == {1: 1.0}
